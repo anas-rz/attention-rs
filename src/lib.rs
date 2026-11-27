@@ -1,0 +1,44 @@
+//! Attention mechanisms in Rust on top of [candle](https://github.com/huggingface/candle),
+//! ported from Phil Wang's (lucidrains) PyTorch implementations.
+//!
+//! Every module implements [`SelfAttention`]: input `(batch, seq, dim)` → output `(batch, seq, dim)`,
+//! with an optional `(batch, seq)` `u8` key mask where `1 = keep`.
+//!
+//! | Module | Paper | lucidrains repo |
+//! |---|---|---|
+//! | [`mha::Attention`] (MHA / MQA / GQA, RoPE, ALiBi) | Vaswani 2017, Shazeer 2019, Ainslie 2023 | `x-transformers` |
+//! | [`memory_efficient::MemoryEfficientAttention`] | Rabe & Staats 2021 | `memory-efficient-attention-pytorch` |
+//! | [`linear::LinearAttention`] | Shen 2018, Katharopoulos 2020 | `linear-attention-transformer` |
+//! | [`performer::PerformerAttention`] | Choromanski 2020 | `performer-pytorch` |
+//! | [`linformer::LinformerAttention`] | Wang 2020 | `linformer` |
+//! | [`nystrom::NystromAttention`] | Xiong 2021 | `nystrom-attention` |
+//! | [`local::LocalMHA`] | Beltagy 2020 (sliding window) | `local-attention` |
+
+pub mod linear;
+pub mod linformer;
+pub mod local;
+pub mod memory_efficient;
+pub mod mha;
+pub mod nystrom;
+pub mod performer;
+pub mod positional;
+pub mod utils;
+
+pub use candle_core::{Result, Tensor};
+
+/// Common interface for self-attention blocks.
+pub trait SelfAttention {
+    /// `x`: `(b, n, dim)`; `mask`: optional `(b, n)` u8 keep-mask (1 = attend, 0 = ignore).
+    fn forward(&self, x: &Tensor, mask: Option<&Tensor>) -> Result<Tensor>;
+}
+
+pub mod prelude {
+    pub use crate::SelfAttention;
+    pub use crate::linear::LinearAttention;
+    pub use crate::linformer::LinformerAttention;
+    pub use crate::local::{LocalAttentionConfig, LocalMHA};
+    pub use crate::memory_efficient::MemoryEfficientAttention;
+    pub use crate::mha::{Attention, AttentionConfig};
+    pub use crate::nystrom::NystromAttention;
+    pub use crate::performer::PerformerAttention;
+}

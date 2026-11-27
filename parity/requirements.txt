@@ -1,0 +1,11 @@
+# Versions the committed fixtures were generated with (torch 2.14.0+cpu).
+torch==2.14.0
+safetensors==0.8.0
+einops==0.8.2
+x-transformers==2.32.5
+memory-efficient-attention-pytorch==0.1.6
+linear-attention-transformer==0.19.1
+performer-pytorch==1.1.4
+linformer==0.2.3
+nystrom-attention==0.0.14
+local-attention==1.11.2

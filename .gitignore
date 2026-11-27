@@ -1,0 +1,8 @@
+/target
+
+# Parity: local Python env and generated outputs (regenerate with parity/generate.py)
+parity/.venv/
+parity/fixtures/
+parity/*.log
+__pycache__/
+*.pyc
