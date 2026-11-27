@@ -32,25 +32,25 @@ drives `x_transformers.Attention`. The flag names are x-transformers' constructo
 
 | | Feature | x-transformers flag(s) | What it does | Effort |
 |---|---|---|---|---|
-| | Talking-heads attention | `pre_talking_heads`, `post_talking_heads` | Mix attention logits / weights across heads with a learned matrix | 🟢 |
-| | Per-head output scale | `head_scale` | Learned scale per head on the output | 🟢 |
-| | Memory key/values | `num_mem_kv` | Learned key/value slots prepended to every sequence | 🟢 |
-| | Zero key/value | `add_zero_kv` | Prepend an all-zero kv so a query can attend to "nothing" | 🟢 |
-| | QK-norm / cosine-sim attention | `qk_norm`, `qk_norm_scale`, `qk_norm_groups`, `qk_norm_dim_scale` | L2-normalise q and k, use a fixed or learned temperature | 🟢 |
+| ✅ | Talking-heads attention | `pre_talking_heads`, `post_talking_heads` | Mix attention logits / weights across heads with a learned matrix | 🟢 |
+| ✅ | Per-head output scale | `head_scale` | Learned scale per head on the output | 🟢 |
+| ✅ | Memory key/values | `num_mem_kv` | Learned key/value slots prepended to every sequence | 🟢 |
+| ✅ | Zero key/value | `add_zero_kv` | Prepend an all-zero kv so a query can attend to "nothing" | 🟢 |
+| ✅ | QK-norm / cosine-sim attention | `qk_norm`, `qk_norm_scale`, `qk_norm_groups`, `qk_norm_dim_scale` | L2-normalise q and k, use a fixed or learned temperature | 🟢 |
 | | QK RMSNorm | `qk_rmsnorm`, `k_rmsnorm`, `value_rmsnorm` | Per-head RMSNorm on q / k / v | 🟢 |
-| | Logit soft-clamping | `softclamp_logits`, `logit_softclamp_value` | `tanh` soft cap on attention logits (Gemma 2 style) | 🟢 |
-| | Sparse top-k attention | `sparse_topk`, `sparse_topk_straight_through` | Keep only the top-k logits per query | 🟢 |
+| ✅ | Logit soft-clamping | `softclamp_logits`, `logit_softclamp_value` | `tanh` soft cap on attention logits (Gemma 2 style) | 🟢 |
+| ✅ | Sparse top-k attention | `sparse_topk`, `sparse_topk_straight_through` | Keep only the top-k logits per query | 🟢 |
 | | Sigmoid attention | `sigmoid` | Replace softmax with an element-wise sigmoid | 🟢 |
 | | Gumbel-softmax attention | `gumbel_softmax`, `gumbel_softmax_temp`, `gumbel_softmax_hard` | Stochastic (optionally hard) attention | 🟢 |
 | | Hard attention | `hard` | One-hot (argmax) attention | 🟢 |
 | | Max attend past | `max_attend_past` | Mask keys further back than N positions | 🟢 |
-| | Value gating per head | `gate_values`, `gate_value_heads`, `gate_values_headwise`, `gate_values_rank` | Sigmoid gate on the attention output, per head | 🟢 |
-| | Output gating | `output_gate`, `output_gate_headwise`, `output_gate_rank` | Gate on the projected output | 🟢 |
+| ✅ | Value gating (per-dim, full rank; headwise / low-rank not yet) | `gate_values`, `gate_value_heads`, `gate_values_headwise`, `gate_values_rank` | Sigmoid gate on the attention output, per head | 🟢 |
+| ✅ | Output gating (per-dim, full rank; headwise / low-rank not yet) | `output_gate`, `output_gate_headwise`, `output_gate_rank` | Gate on the projected output | 🟢 |
 | | SwiGLU values | `swiglu_values` | SwiGLU applied to values | 🟢 |
 | | Attention on attention | `on_attn` | GLU over output + query (also: repo `AoA-pytorch`) | 🟢 |
 | | Value residual learning | `learned_value_residual_mix` | Mix first-layer values into later layers | 🟢 |
 | | Residual attention (RealFormer) | `prev_attn` forward arg | Add the previous layer's attention logits | 🟢 |
-| | Attention sinks | `head_learned_sink*` | Learned per-head sink logit | 🟢 |
+| ✅ | Attention sinks (`head_learned_sink` only) | `head_learned_sink*` | Learned per-head sink logit | 🟢 |
 | | Selective attention | `selective` | Tokens can reduce attention to later tokens | 🟡 |
 | | LASER attention | `laser`, `laser_softclamp_value` | Attention over exponentiated values (log-space output) | 🟡 |
 | | Data-dependent ALiBi (Forgetting Transformer) | `data_dependent_alibi*` | Learned, input-dependent decay bias | 🟡 |

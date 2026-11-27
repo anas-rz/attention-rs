@@ -33,6 +33,18 @@ def make_mask(n, masked_tail):
     return mask
 
 
+def perturb_extras(module, std=0.3):
+    """Add noise to every parameter except the main q/k/v/out projections.
+
+    Many extras start at an identity or zero (talking heads use `dirac_`, gates start at zero, scales at
+    one), and at those values a wrong implementation can still match PyTorch.
+    """
+    with torch.no_grad():
+        for name, p in module.named_parameters():
+            if not name.startswith(("to_q.", "to_k.", "to_v.", "to_out.")):
+                p.add_(torch.randn_like(p) * std)
+
+
 # ---------------------------------------------------------------------------- module builders
 # Each builder returns (module, forward_fn(module, x, mask, context, context_mask) -> output).
 
@@ -45,7 +57,11 @@ def x_transformers_attention(cfg):
         kwargs["kv_heads"] = cfg["kv_heads"]
     if cfg.get("dim_context"):
         kwargs["dim_context"] = cfg["dim_context"]
+    # Extra x-transformers Attention kwargs, passed through verbatim (Rust reads the same keys).
+    kwargs.update(cfg.get("xt", {}))
     attn = Attention(cfg["dim"], **kwargs)
+    if cfg.get("perturb"):
+        perturb_extras(attn)
     rotary = RotaryEmbedding(cfg["rotary_dim"]) if cfg.get("rotary_dim") else None
     alibi = AlibiPositionalBias(heads=cfg["heads"]) if cfg.get("alibi") else None
 
@@ -148,6 +164,24 @@ CASES = {
     "mha_causal_alibi_mqa": dict(module="mha", n=24, masked_tail=3, causal=True, kv_heads=1, alibi=True, **H),
     "mha_full_rotary": dict(module="mha", n=24, masked_tail=0, causal=True, rotary_dim=8, **H),
     "mha_cross": dict(module="mha", n=12, masked_tail=0, causal=False, dim_context=24, context_len=17, context_masked_tail=4, **H),
+    # x-transformers options (`xt` = extra Attention kwargs)
+    "mha_qk_norm": dict(module="mha", n=24, masked_tail=5, causal=True, rotary_dim=4, xt=dict(qk_norm=True), **H),
+    "mha_qk_norm_groups_scale": dict(module="mha", n=24, masked_tail=0, causal=False, xt=dict(qk_norm=True, qk_norm_groups=2, qk_norm_scale=4.0), **H),
+    "mha_mem_kv": dict(module="mha", n=24, masked_tail=5, causal=True, rotary_dim=4, alibi=True, xt=dict(num_mem_kv=3), **H),
+    "mha_mem_kv_qk_norm_gqa": dict(module="mha", n=24, masked_tail=0, causal=False, kv_heads=2, perturb=True, xt=dict(num_mem_kv=2, qk_norm=True, qk_norm_dim_scale=True), **H),
+    "mha_zero_kv": dict(module="mha", n=24, masked_tail=5, causal=True, alibi=True, xt=dict(add_zero_kv=True, num_mem_kv=2), **H),
+    "mha_talking_heads": dict(module="mha", n=24, masked_tail=5, causal=True, alibi=True, perturb=True, xt=dict(pre_talking_heads=True, post_talking_heads=True), **H),
+    "mha_pre_talking_heads_gqa": dict(module="mha", n=24, masked_tail=0, causal=False, kv_heads=2, perturb=True, xt=dict(pre_talking_heads=True, num_mem_kv=2), **H),
+    "mha_sparse_topk": dict(module="mha", n=24, masked_tail=5, causal=False, xt=dict(sparse_topk=4), **H),
+    "mha_sparse_topk_causal": dict(module="mha", n=24, masked_tail=0, causal=True, alibi=True, xt=dict(sparse_topk=3, num_mem_kv=2), **H),
+    "mha_softclamp": dict(module="mha", n=24, masked_tail=5, causal=True, alibi=True, xt=dict(softclamp_logits=True, logit_softclamp_value=1.5), **H),
+    "mha_head_scale": dict(module="mha", n=24, masked_tail=5, causal=True, kv_heads=2, perturb=True, xt=dict(head_scale=True), **H),
+    "mha_gate_values": dict(module="mha", n=24, masked_tail=5, causal=True, perturb=True, xt=dict(gate_values=True), **H),
+    "mha_output_gate": dict(module="mha", n=24, masked_tail=0, causal=False, perturb=True, xt=dict(output_gate=True), **H),
+    "mha_both_gates_cross": dict(module="mha", n=12, masked_tail=0, causal=False, dim_context=24, context_len=17, context_masked_tail=4, perturb=True, xt=dict(gate_values=True, output_gate=True), **H),
+    "mha_attn_sink": dict(module="mha", n=24, masked_tail=5, causal=True, alibi=True, perturb=True, xt=dict(head_learned_sink=True), **H),
+    "mha_attn_sink_topk_talking": dict(module="mha", n=24, masked_tail=0, causal=False, kv_heads=2, perturb=True, xt=dict(head_learned_sink=True, sparse_topk=4, post_talking_heads=True), **H),
+    "mha_qk_norm_dim_scale": dict(module="mha", n=24, masked_tail=0, causal=True, kv_heads=2, perturb=True, xt=dict(qk_norm=True, qk_norm_dim_scale=True), **H),
     # memory-efficient-attention-pytorch
     "memory_efficient": dict(module="memory_efficient", n=50, masked_tail=9, causal=False, q_bucket_size=16, k_bucket_size=8, **H),
     "memory_efficient_causal": dict(module="memory_efficient", n=50, masked_tail=9, causal=True, q_bucket_size=16, k_bucket_size=8, **H),

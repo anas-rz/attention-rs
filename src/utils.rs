@@ -90,7 +90,7 @@ pub fn scaled_dot_product_attention(
         let (i, j) = (sim.dim(D::Minus2)?, sim.dim(D::Minus1)?);
         sim = masked_fill(&sim, &causal_mask(i, j, q.device())?, MASK_VALUE)?;
     }
-    let attn = candle_nn::ops::softmax_last_dim(&sim)?;
+    let attn = candle_nn::ops::softmax_last_dim(&sim.contiguous()?)?;
     mm(&attn, v)
 }
 

@@ -97,6 +97,46 @@ impl Fixture {
     }
 }
 
+/// Map the fixture's extra x-transformers kwargs (`xt`) onto `AttentionConfig`.
+/// Unknown keys panic, so a case can never silently test less than it claims.
+fn apply_xt_options(mut cfg: AttentionConfig, fx: &Fixture) -> AttentionConfig {
+    let Some(xt) = fx.cfg.get("xt").and_then(Value::as_object) else {
+        return cfg;
+    };
+    let as_bool = |v: &Value| v.as_bool().expect("bool");
+    let as_usize = |v: &Value| v.as_u64().expect("int") as usize;
+    let as_f64 = |v: &Value| v.as_f64().expect("number");
+    for (key, v) in xt {
+        cfg = match key.as_str() {
+            "qk_norm" => cfg.qk_norm(as_bool(v)),
+            "qk_norm_groups" => cfg.qk_norm_groups(as_usize(v)),
+            "qk_norm_scale" => cfg.qk_norm_scale(as_f64(v)),
+            "qk_norm_dim_scale" => cfg.qk_norm_dim_scale(as_bool(v)),
+            "num_mem_kv" => cfg.num_mem_kv(as_usize(v)),
+            "add_zero_kv" => cfg.add_zero_kv(as_bool(v)),
+            "pre_talking_heads" => cfg.pre_talking_heads(as_bool(v)),
+            "post_talking_heads" => cfg.post_talking_heads(as_bool(v)),
+            "sparse_topk" => cfg.sparse_topk(as_usize(v)),
+            // x-transformers splits this into a flag and a value; the flag alone means 50.
+            "softclamp_logits" => {
+                let value = xt.get("logit_softclamp_value").map(as_f64).unwrap_or(50.0);
+                if as_bool(v) {
+                    cfg.logit_softclamp(value)
+                } else {
+                    cfg
+                }
+            }
+            "logit_softclamp_value" => cfg,
+            "head_scale" => cfg.head_scale(as_bool(v)),
+            "gate_values" => cfg.gate_values(as_bool(v)),
+            "output_gate" => cfg.output_gate(as_bool(v)),
+            "head_learned_sink" => cfg.head_learned_sink(as_bool(v)),
+            other => panic!("x-transformers option `{other}` is not mapped in tests/parity.rs"),
+        };
+    }
+    cfg
+}
+
 /// Build the Rust counterpart of the fixture's PyTorch module and run it.
 fn run(fx: &Fixture) -> Result<Tensor> {
     let vb = fx.var_builder();
@@ -118,6 +158,7 @@ fn run(fx: &Fixture) -> Result<Tensor> {
             if fx.bool("alibi") {
                 cfg = cfg.alibi(true);
             }
+            cfg = apply_xt_options(cfg, fx);
             if let Some(dc) = fx.opt_usize("dim_context") {
                 let attn = Attention::new(cfg.dim_context(dc), vb)?;
                 let ctx = fx.get("context").expect("context");
@@ -216,6 +257,23 @@ parity_tests!(
     mha_causal_alibi_mqa,
     mha_full_rotary,
     mha_cross,
+    mha_qk_norm,
+    mha_qk_norm_groups_scale,
+    mha_qk_norm_dim_scale,
+    mha_mem_kv,
+    mha_mem_kv_qk_norm_gqa,
+    mha_zero_kv,
+    mha_talking_heads,
+    mha_pre_talking_heads_gqa,
+    mha_sparse_topk,
+    mha_sparse_topk_causal,
+    mha_softclamp,
+    mha_head_scale,
+    mha_gate_values,
+    mha_output_gate,
+    mha_both_gates_cross,
+    mha_attn_sink,
+    mha_attn_sink_topk_talking,
     memory_efficient,
     memory_efficient_causal,
     linear,

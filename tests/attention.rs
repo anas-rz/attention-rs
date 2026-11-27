@@ -250,6 +250,25 @@ fn causal_modules_do_not_leak_future() -> Result<()> {
                 )?),
             ),
             (
+                "mha+x-transformers-extras",
+                Box::new(Attention::new(
+                    AttentionConfig::new(dim, 4, 8)
+                        .causal(true)
+                        .alibi(true)
+                        .qk_norm(true)
+                        .num_mem_kv(2)
+                        .add_zero_kv(true)
+                        .pre_talking_heads(true)
+                        .sparse_topk(4)
+                        .logit_softclamp(5.0)
+                        .head_scale(true)
+                        .gate_values(true)
+                        .output_gate(true)
+                        .head_learned_sink(true),
+                    mk(),
+                )?),
+            ),
+            (
                 "memory_efficient",
                 Box::new(MemoryEfficientAttention::new(dim, 4, 8, true, 8, 8, mk())?),
             ),
