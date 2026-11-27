@@ -124,6 +124,10 @@ case runs with `Stabilizer::PerSequence` so it matches PyTorch exactly.
 - the Moore–Penrose iteration inverts a well-conditioned matrix;
 - every causal module passes a "changing future tokens doesn't change past outputs" check.
 
+## Adding a new attention type
+
+See [WORKFLOW.md](WORKFLOW.md).
+
 ## Roadmap
 
 Next batches from lucidrains:
