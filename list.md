@@ -136,9 +136,9 @@ drives `x_transformers.Attention`. The flag names are x-transformers' constructo
 |---|---|---|---|---|
 | | Perceiver | `perceiver-pytorch` | Latent array cross-attends to inputs, then self-attends | 🟡 |
 | | Perceiver AR | `perceiver-ar-pytorch` | Causal Perceiver for long-context generation | 🟡 |
-| | Set Transformer (ISAB) | `isab-pytorch` | Induced set attention with inducing points | 🟢 |
+| ✅ | Set Transformer (ISAB) | `isab-pytorch` | Induced set attention with inducing points | 🟢 |
 | | Slot attention | `slot-attention` | Iterative competitive attention into slots | 🟡 |
-| | Bidirectional cross-attention | `bidirectional-cross-attention` | Update source and target in one step | 🟢 |
+| ✅ | Bidirectional cross-attention | `bidirectional-cross-attention` | Update source and target in one step | 🟢 |
 | | DeepCrossAttention | `deep-cross-attention` | Cross-attention over depth (Google) | 🟡 |
 | | Flamingo gated cross-attention + resampler | `flamingo-pytorch` | Perceiver resampler + tanh-gated cross-attention | 🟡 |
 | | CoCa attentional pooler | `CoCa-pytorch` | Learned-query attention pooling | 🟢 |
@@ -167,8 +167,8 @@ drives `x_transformers.Attention`. The flag names are x-transformers' constructo
 | | Deformable attention | `deformable-attention` | Keys/values sampled at learned offsets | 🟡 |
 | | Transformer in Transformer | `transformer-in-transformer` | Pixel-level inside patch-level attention | 🟡 |
 | | STAM | `STAM-pytorch` | Space-time attention for video | 🟢 |
-| | TimeSformer divided attention | `TimeSformer-pytorch` | Separate time and space attention | 🟢 |
-| | Segformer efficient attention | `segformer-pytorch` | Spatial-reduction attention | 🟢 |
+| ✅ | TimeSformer divided attention (rotary / frame masks not ported) | `TimeSformer-pytorch` | Separate time and space attention | 🟢 |
+| ✅ | Segformer efficient attention | `segformer-pytorch` | Spatial-reduction attention | 🟢 |
 | | Uformer window attention | `uformer-pytorch` | Window attention in a U-net | 🟡 |
 | | Uniformer | `uniformer-pytorch` | Local relation aggregator + global attention | 🟡 |
 | | ITTR dual-pruned attention | `ITTR-pytorch` | Dual-pruned self-attention block | 🟡 |

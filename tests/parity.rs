@@ -139,7 +139,65 @@ fn apply_xt_options(mut cfg: AttentionConfig, fx: &Fixture) -> AttentionConfig {
 }
 
 /// Build the Rust counterpart of the fixture's PyTorch module and run it.
-fn run(fx: &Fixture) -> Result<Tensor> {
+/// Build the module and return its output(s): modules such as ISAB or bidirectional cross-attention
+/// return a second tensor, compared against the fixture's `output2`.
+fn run(fx: &Fixture) -> Result<Vec<Tensor>> {
+    match fx.cfg["module"].as_str().expect("module") {
+        "isab" | "bidirectional" | "segformer" | "timesformer" => run_multi(fx),
+        _ => run_one(fx).map(|t| vec![t]),
+    }
+}
+
+/// Modules with two outputs or non-`SelfAttention` signatures.
+fn run_multi(fx: &Fixture) -> Result<Vec<Tensor>> {
+    let vb = fx.var_builder();
+    let (dim, heads) = (fx.usize("dim"), fx.usize("heads"));
+    let x = fx.get("x").expect("x");
+    match fx.cfg["module"].as_str().expect("module") {
+        "isab" => {
+            let isab = Isab::new(
+                dim,
+                heads,
+                fx.opt_usize("num_latents"),
+                fx.bool("latent_self_attend"),
+                fx.bool("inverted_attention"),
+                vb,
+            )?;
+            let (out, latents) = isab.forward(x, fx.get("latents"), fx.get("mask"))?;
+            Ok(vec![out, latents])
+        }
+        "bidirectional" => {
+            let attn = BidirectionalCrossAttention::new(
+                dim,
+                heads,
+                fx.usize("dim_head"),
+                fx.opt_usize("context_dim"),
+                fx.bool("talking_heads"),
+                fx.bool("prenorm"),
+                vb,
+            )?;
+            let ctx = fx.get("context").expect("context");
+            let (out, cout) = attn.forward(x, ctx, fx.get("mask"), fx.get("context_mask"))?;
+            Ok(vec![out, cout])
+        }
+        "segformer" => {
+            let attn = EfficientSelfAttention::new(dim, heads, fx.usize("reduction_ratio"), vb)?;
+            Ok(vec![attn.forward(x)?])
+        }
+        "timesformer" => {
+            let attn = DividedSpaceTimeAttention::new(dim, heads, fx.usize("dim_head"), vb)?;
+            let axis = match fx.cfg["axis"].as_str().expect("axis") {
+                "time" => DividedAxis::Time,
+                "space" => DividedAxis::Space,
+                other => panic!("unknown axis {other}"),
+            };
+            Ok(vec![attn.forward(x, fx.usize("frames"), axis)?])
+        }
+        other => panic!("unknown module {other}"),
+    }
+}
+
+fn run_one(fx: &Fixture) -> Result<Tensor> {
     let vb = fx.var_builder();
     let (dim, heads) = (fx.usize("dim"), fx.usize("heads"));
     let dim_head = fx.opt_usize("dim_head").unwrap_or(dim / heads);
@@ -279,24 +337,42 @@ fn check(name: &str) {
         return;
     }
     let fx = Fixture::load(name);
-    let expected = fx.get("output").expect("output");
     let got = run(&fx).unwrap_or_else(|e| panic!("{name}: {e}"));
-    assert_eq!(got.dims(), expected.dims(), "{name}: shape");
-    let diff: f32 = (&got - expected)
-        .and_then(|d| d.abs()?.flatten_all()?.max(0)?.to_scalar())
-        .unwrap();
-    let scale: f32 = expected
-        .abs()
-        .unwrap()
-        .flatten_all()
-        .unwrap()
-        .max(0)
-        .unwrap()
-        .to_scalar()
-        .unwrap();
-    let tol = ABS_TOL + REL_TOL * scale;
-    eprintln!("{name}: max |rust - torch| = {diff:.2e} (tol {tol:.2e})");
-    assert!(diff <= tol, "{name}: max abs diff {diff:e} > tol {tol:e}");
+    for (idx, got) in got.iter().enumerate() {
+        let key = if idx == 0 {
+            "output".to_string()
+        } else {
+            format!("output{}", idx + 1)
+        };
+        let expected = fx
+            .get(&key)
+            .unwrap_or_else(|| panic!("{name}: fixture has no `{key}`"));
+        assert_eq!(got.dims(), expected.dims(), "{name}/{key}: shape");
+        let max_abs = |t: &Tensor| -> f32 {
+            t.abs()
+                .and_then(|t| t.flatten_all()?.max(0)?.to_scalar())
+                .unwrap()
+        };
+        let diff = max_abs(&(got - expected).unwrap());
+        let tol = ABS_TOL + REL_TOL * max_abs(expected);
+        eprintln!("{name}/{key}: max |rust - torch| = {diff:.2e} (tol {tol:.2e})");
+        assert!(
+            diff <= tol,
+            "{name}/{key}: max abs diff {diff:e} > tol {tol:e}"
+        );
+    }
+    // Every output stored by the generator must have been compared.
+    let stored = fx
+        .tensors
+        .keys()
+        .filter(|k| k.starts_with("output"))
+        .count();
+    assert_eq!(
+        stored,
+        got.len(),
+        "{name}: fixture has {stored} outputs, Rust produced {}",
+        got.len()
+    );
 }
 
 macro_rules! parity_tests {
@@ -357,6 +433,15 @@ parity_tests!(
     axial_2d,
     axial_2d_channels_first,
     axial_3d_sequential,
+    isab,
+    isab_self_attend_inverted,
+    isab_external_latents,
+    bidirectional,
+    bidirectional_talking_prenorm,
+    segformer,
+    segformer_uneven,
+    timesformer_time,
+    timesformer_space,
 );
 
 /// Every fixture on disk must have a test, so new Python cases can't be silently skipped.

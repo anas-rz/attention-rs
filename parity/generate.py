@@ -220,6 +220,51 @@ def axial(cfg):
     return m, lambda m, x, *_: m(x)
 
 
+def isab(cfg):
+    from isab_pytorch import ISAB
+
+    m = ISAB(
+        dim=cfg["dim"], heads=cfg["heads"], num_latents=cfg.get("num_latents"),
+        latent_self_attend=cfg["latent_self_attend"], inverted_attention=cfg["inverted_attention"],
+    )
+    # `context` carries externally supplied latents (saved as `latents`) when num_latents is None.
+    return m, lambda m, x, mask, latents, _: m(x, latents=latents, mask=mask)
+
+
+def bidirectional(cfg):
+    from bidirectional_cross_attention import BidirectionalCrossAttention
+
+    m = BidirectionalCrossAttention(
+        dim=cfg["dim"], heads=cfg["heads"], dim_head=cfg["dim_head"], context_dim=cfg.get("context_dim"),
+        talking_heads=cfg["talking_heads"], prenorm=cfg["prenorm"],
+    )
+    if cfg["prenorm"]:
+        perturb_extras(m)  # RMSNorm weights start at one
+    return m, lambda m, x, mask, context, context_mask: m(x, context, mask=mask, context_mask=context_mask)
+
+
+def segformer(cfg):
+    from segformer_pytorch.segformer_pytorch import EfficientSelfAttention
+
+    m = EfficientSelfAttention(dim=cfg["dim"], heads=cfg["heads"], reduction_ratio=cfg["reduction_ratio"])
+    return m, lambda m, x, *_: m(x)
+
+
+def timesformer(cfg):
+    from timesformer_pytorch.timesformer_pytorch import Attention
+
+    m = Attention(cfg["dim"], dim_head=cfg["dim_head"], heads=cfg["heads"])
+    frames = cfg["frames"]
+    patches = (cfg["n"] - 1) // frames
+
+    def fwd(m, x, *_):
+        if cfg["axis"] == "time":
+            return m(x, "b (f n) d", "(b n) f d", n=patches)
+        return m(x, "b (f n) d", "(b f) n d", f=frames)
+
+    return m, fwd
+
+
 BUILDERS = {
     "mha": x_transformers_attention,
     "memory_efficient": memory_efficient,
@@ -232,6 +277,10 @@ BUILDERS = {
     "memory_compressed": memory_compressed,
     "rela": rela,
     "axial": axial,
+    "isab": isab,
+    "bidirectional": bidirectional,
+    "segformer": segformer,
+    "timesformer": timesformer,
 }
 
 # ---------------------------------------------------------------------------- cases
@@ -303,6 +352,19 @@ CASES = {
     "axial_2d": dict(module="axial", shape=[2, 5, 6, DIM], masked_tail=0, num_dimensions=2, dim_index=-1, sum_axial_out=True, dim=DIM, heads=4),
     "axial_2d_channels_first": dict(module="axial", shape=[2, DIM, 5, 6], masked_tail=0, num_dimensions=2, dim_index=1, sum_axial_out=True, dim=DIM, heads=4),
     "axial_3d_sequential": dict(module="axial", shape=[2, 3, 4, 5, DIM], masked_tail=0, num_dimensions=3, dim_index=-1, sum_axial_out=False, dim=DIM, heads=4),
+    # isab-pytorch (ISAB's inner attentions always use dim_head = 64)
+    "isab": dict(module="isab", n=20, masked_tail=4, num_latents=5, latent_self_attend=False, inverted_attention=False, dim=DIM, heads=4),
+    "isab_self_attend_inverted": dict(module="isab", n=20, masked_tail=4, num_latents=6, latent_self_attend=True, inverted_attention=True, dim=DIM, heads=4),
+    "isab_external_latents": dict(module="isab", n=20, masked_tail=0, latents_len=7, latent_self_attend=False, inverted_attention=True, dim=DIM, heads=4),
+    # bidirectional-cross-attention
+    "bidirectional": dict(module="bidirectional", n=12, masked_tail=3, context_len=17, context_masked_tail=4, talking_heads=False, prenorm=False, **H),
+    "bidirectional_talking_prenorm": dict(module="bidirectional", n=12, masked_tail=0, context_len=9, context_dim=24, dim_context=24, talking_heads=True, prenorm=True, **H),
+    # segformer-pytorch (`shape` is (b, c, h, w))
+    "segformer": dict(module="segformer", shape=[2, DIM, 6, 8], masked_tail=0, reduction_ratio=2, dim=DIM, heads=4),
+    "segformer_uneven": dict(module="segformer", shape=[2, DIM, 7, 8], masked_tail=0, reduction_ratio=3, dim=DIM, heads=2),
+    # TimeSformer-pytorch divided attention: n = 1 (cls) + frames * patches
+    "timesformer_time": dict(module="timesformer", n=1 + 3 * 5, masked_tail=0, frames=3, axis="time", **H),
+    "timesformer_space": dict(module="timesformer", n=1 + 3 * 5, masked_tail=0, frames=3, axis="space", **H),
 }
 
 
@@ -320,18 +382,27 @@ def generate(name, cfg, seed):
         mask = make_mask(n, cfg["masked_tail"]) if cfg["masked_tail"] else None
     context = context_mask = None
     if cfg.get("context_len"):
-        context = torch.randn(BATCH, cfg["context_len"], cfg["dim_context"])
+        context = torch.randn(BATCH, cfg["context_len"], cfg.get("dim_context") or cfg["dim"])
         context_mask = make_mask(cfg["context_len"], cfg.get("context_masked_tail", 0))
+    latents = None
+    if cfg.get("latents_len"):
+        latents = torch.randn(cfg["latents_len"], cfg["dim"])
+        context = latents
 
     with torch.no_grad():
         out = fwd(module, x, mask, context, context_mask)
+    outs = out if isinstance(out, tuple) else (out,)
 
     tensors = {f"model.{k}": v.contiguous() for k, v in module.state_dict().items()}
     tensors["x"] = x
-    tensors["output"] = out.contiguous()
+    for idx, o in enumerate(outs):
+        tensors["output" if idx == 0 else f"output{idx + 1}"] = o.contiguous()
+    out = outs[0]
     if mask is not None:
         tensors["mask"] = mask.to(torch.uint8)
-    if context is not None:
+    if latents is not None:
+        tensors["latents"] = latents
+    elif context is not None:
         tensors["context"] = context
         tensors["context_mask"] = context_mask.to(torch.uint8)
 

@@ -478,3 +478,68 @@ fn axial_attention_shapes() -> Result<()> {
     }
     Ok(())
 }
+
+/// ISAB and bidirectional cross-attention: masked tokens must not affect kept outputs.
+#[test]
+fn set_and_bidirectional_masks_hide_tokens() -> Result<()> {
+    let (b, n, dim, keep) = (2, 20, 32, 15);
+    let mut rng = Rng::new(21);
+    let x = randn(&mut rng, &[b, n, dim])?;
+    let x2 = Tensor::cat(
+        &[
+            &x.narrow(1, 0, keep)?,
+            &randn(&mut rng, &[b, n - keep, dim])?,
+        ],
+        1,
+    )?;
+    let mask = padding_mask(b, n, keep)?;
+
+    for inverted in [false, true] {
+        let isab = Isab::new(dim, 4, Some(5), true, inverted, vb().1)?;
+        let (y1, l1) = isab.forward(&x, None, Some(&mask))?;
+        let (y2, l2) = isab.forward(&x2, None, Some(&mask))?;
+        assert!(
+            max_abs_diff(&l1, &l2)? < 1e-5,
+            "isab latents (inverted={inverted})"
+        );
+        assert!(max_abs_diff(&y1.narrow(1, 0, keep)?, &y2.narrow(1, 0, keep)?)? < 1e-5);
+    }
+
+    // Masked context tokens must not affect the sequence's output.
+    let ctx = randn(&mut rng, &[b, n, dim])?;
+    let ctx2 = Tensor::cat(
+        &[
+            &ctx.narrow(1, 0, keep)?,
+            &randn(&mut rng, &[b, n - keep, dim])?,
+        ],
+        1,
+    )?;
+    let seq = randn(&mut rng, &[b, 9, dim])?;
+    let bca = BidirectionalCrossAttention::new(dim, 4, 8, None, false, true, vb().1)?;
+    let (o1, _) = bca.forward(&seq, &ctx, None, Some(&mask))?;
+    let (o2, _) = bca.forward(&seq, &ctx2, None, Some(&mask))?;
+    assert!(
+        max_abs_diff(&o1, &o2)? < 1e-5,
+        "bidirectional: masked context leaked"
+    );
+    Ok(())
+}
+
+#[test]
+fn segformer_and_timesformer_shapes() -> Result<()> {
+    let mut rng = Rng::new(8);
+    let esa = EfficientSelfAttention::new(32, 4, 4, vb().1)?;
+    let img = randn(&mut rng, &[1, 32, 9, 12])?;
+    assert_eq!(esa.forward(&img)?.dims(), &[1, 32, 9, 12]);
+
+    let ts = DividedSpaceTimeAttention::new(32, 4, 8, vb().1)?;
+    let video = randn(&mut rng, &[2, 1 + 4 * 6, 32])?;
+    for axis in [DividedAxis::Time, DividedAxis::Space] {
+        assert_eq!(ts.forward(&video, 4, axis)?.dims(), &[2, 25, 32]);
+    }
+    assert!(
+        ts.forward(&video, 5, DividedAxis::Time).is_err(),
+        "bad frame count must error"
+    );
+    Ok(())
+}

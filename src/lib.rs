@@ -17,9 +17,15 @@
 //! | [`memory_compressed::MemoryCompressedAttention`] | Liu 2018 | `memory-compressed-attention` |
 //! | [`rela::ReLA`] | Zhang 2021 | `rela-transformer` |
 //! | [`axial::AxialAttention`] | Ho 2019 | `axial-attention` |
+//! | [`isab::Isab`] | Lee 2019 (Set Transformer) | `isab-pytorch` |
+//! | [`bidirectional::BidirectionalCrossAttention`] | — | `bidirectional-cross-attention` |
+//! | [`segformer::EfficientSelfAttention`] | Xie 2021 | `segformer-pytorch` |
+//! | [`timesformer::DividedSpaceTimeAttention`] | Bertasius 2021 | `TimeSformer-pytorch` |
 
 pub mod axial;
+pub mod bidirectional;
 pub mod fastformer;
+pub mod isab;
 pub mod linear;
 pub mod linformer;
 pub mod local;
@@ -30,6 +36,8 @@ pub mod nystrom;
 pub mod performer;
 pub mod positional;
 pub mod rela;
+pub mod segformer;
+pub mod timesformer;
 pub mod utils;
 
 pub use candle_core::{Result, Tensor};
@@ -43,7 +51,9 @@ pub trait SelfAttention {
 pub mod prelude {
     pub use crate::SelfAttention;
     pub use crate::axial::AxialAttention;
+    pub use crate::bidirectional::BidirectionalCrossAttention;
     pub use crate::fastformer::Fastformer;
+    pub use crate::isab::Isab;
     pub use crate::linear::LinearAttention;
     pub use crate::linformer::LinformerAttention;
     pub use crate::local::{LocalAttentionConfig, LocalMHA};
@@ -53,4 +63,6 @@ pub mod prelude {
     pub use crate::nystrom::NystromAttention;
     pub use crate::performer::PerformerAttention;
     pub use crate::rela::ReLA;
+    pub use crate::segformer::EfficientSelfAttention;
+    pub use crate::timesformer::{DividedAxis, DividedSpaceTimeAttention};
 }

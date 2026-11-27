@@ -39,6 +39,10 @@ optional `(batch, seq)` `u8` key mask (`1` = keep). Parameter names follow lucid
 | `memory_compressed::MemoryCompressedAttention` (strided-conv compressed kv) | Liu '18 | `memory-compressed-attention` | ✅ | ✅ |
 | `rela::ReLA` (ReLU attention, gated RMSNorm) | Zhang '21 | `rela-transformer` | ✅ | ✅ |
 | `axial::AxialAttention` (N-D, channels first or last) | Ho '19 | `axial-attention` | — | — |
+| `isab::Isab` (induced set attention, optional inverted / self-attending latents) | Lee '19 | `isab-pytorch` | — | ✅ |
+| `bidirectional::BidirectionalCrossAttention` (shared similarity, both directions) | — | `bidirectional-cross-attention` | — | ✅ |
+| `segformer::EfficientSelfAttention` (spatial-reduction attention) | Xie '21 | `segformer-pytorch` | — | — |
+| `timesformer::DividedSpaceTimeAttention` (time or space, with CLS) | Bertasius '21 | `TimeSformer-pytorch` | — | — |
 
 Weight names and shapes match the PyTorch `state_dict`s, so lucidrains checkpoints load directly
 through `VarBuilder` (including Performer's `fast_attention.projection_matrix` and Nyström's
@@ -77,7 +81,7 @@ Conv2d-shaped `res_conv.weight`).
 
 `cargo test` runs two suites.
 
-**Parity with PyTorch** ([tests/parity.rs](tests/parity.rs)): 50 fixtures generated from the
+**Parity with PyTorch** ([tests/parity.rs](tests/parity.rs)): 59 fixtures generated from the
 lucidrains packages. Each one loads the PyTorch weights into the Rust module, runs the same inputs,
 and requires `max |rust - torch| <= 1e-5 + 1e-4 * max |torch|`. The observed differences are 1e-7 or
 less. The cases cover masks, causal mode, GQA/MQA, rotary, ALiBi, cross-attention, shared kv, landmark
@@ -104,15 +108,28 @@ To add a case, add it to `CASES` in [parity/generate.py](parity/generate.py) and
 ### Parity test log
 
 Last run: 2026-11-27, torch 2.14.0+cpu, f32 on CPU, batch 2, `dim = 32`, 4 heads × 8 dims.
-Tolerance is `1e-5 + 1e-4 · max|torch|`. Result: **50 / 50 cases pass**, worst difference 4.8e-07.
+Tolerance is `1e-5 + 1e-4 · max|torch|`. Result: **59 / 59 cases pass** (64 outputs
+compared), worst difference 7.2e-07.
 
 | Case | Reference | max \|rust − torch\| | Tolerance | Result |
 |---|---|---|---|---|
+| `timesformer_space` | TimeSformer-pytorch 0.4.1 | 8.94e-08 | 6.36e-05 | ✅ |
+| `timesformer_time` | TimeSformer-pytorch 0.4.1 | 1.19e-07 | 6.83e-05 | ✅ |
 | `axial_2d` | axial-attention 0.6.1 | 1.34e-07 | 9.57e-05 | ✅ |
 | `axial_2d_channels_first` | axial-attention 0.6.1 | 1.49e-07 | 9.80e-05 | ✅ |
 | `axial_3d_sequential` | axial-attention 0.6.1 | 2.98e-08 | 2.83e-05 | ✅ |
+| `bidirectional` | bidirectional-cross-attention 0.1.0 | 8.94e-08 | 4.60e-05 | ✅ |
+| `bidirectional` (2nd output) | bidirectional-cross-attention 0.1.0 | 1.19e-07 | 5.90e-05 | ✅ |
+| `bidirectional_talking_prenorm` | bidirectional-cross-attention 0.1.0 | 4.77e-07 | 2.37e-04 | ✅ |
+| `bidirectional_talking_prenorm` (2nd output) | bidirectional-cross-attention 0.1.0 | 7.15e-07 | 2.47e-04 | ✅ |
 | `fastformer` | fast-transformer-pytorch 0.0.4 | 3.58e-07 | 2.45e-04 | ✅ |
 | `fastformer_rotary` | fast-transformer-pytorch 0.0.4 | 3.58e-07 | 2.84e-04 | ✅ |
+| `isab` | isab-pytorch 0.3.0 | 2.98e-08 | 1.59e-05 | ✅ |
+| `isab` (2nd output) | isab-pytorch 0.3.0 | 1.04e-07 | 3.41e-05 | ✅ |
+| `isab_external_latents` | isab-pytorch 0.3.0 | 2.98e-08 | 1.70e-05 | ✅ |
+| `isab_external_latents` (2nd output) | isab-pytorch 0.3.0 | 1.34e-07 | 4.34e-05 | ✅ |
+| `isab_self_attend_inverted` | isab-pytorch 0.3.0 | 4.10e-08 | 1.71e-05 | ✅ |
+| `isab_self_attend_inverted` (2nd output) | isab-pytorch 0.3.0 | 1.49e-07 | 3.79e-05 | ✅ |
 | `linear` | linear-attention-transformer 0.19.1 | 1.49e-08 | 3.01e-05 | ✅ |
 | `linear_causal` | linear-attention-transformer 0.19.1 | 1.19e-07 | 8.45e-05 | ✅ |
 | `linformer` | linformer 0.2.3 | 6.71e-08 | 5.00e-05 | ✅ |
@@ -132,6 +149,8 @@ Tolerance is `1e-5 + 1e-4 · max|torch|`. Result: **50 / 50 cases pass**, worst 
 | `performer_causal` | performer-pytorch 1.1.4 | 1.49e-07 | 1.04e-04 | ✅ |
 | `rela` | rela-transformer 0.0.7 | 2.38e-07 | 1.04e-04 | ✅ |
 | `rela_causal_mem_squared` | rela-transformer 0.0.7 | 4.77e-07 | 1.42e-04 | ✅ |
+| `segformer` | segformer-pytorch 0.0.6 | 1.19e-07 | 5.04e-05 | ✅ |
+| `segformer_uneven` | segformer-pytorch 0.0.6 | 2.83e-07 | 6.35e-05 | ✅ |
 | `mha` | x-transformers 2.32.5 | 7.45e-08 | 3.57e-05 | ✅ |
 | `mha_attn_sink` | x-transformers 2.32.5 | 8.94e-08 | 5.12e-05 | ✅ |
 | `mha_attn_sink_topk_talking` | x-transformers 2.32.5 | 2.38e-07 | 8.56e-05 | ✅ |
@@ -172,7 +191,8 @@ case runs with `Stabilizer::PerSequence` so it matches PyTorch exactly.
 - FAVOR+ error goes down as more random features are added, and its features are orthogonal;
 - the Moore–Penrose iteration inverts a well-conditioned matrix;
 - every causal module passes a "changing future tokens doesn't change past outputs" check;
-- for every module with masks, changing masked tokens doesn't change the outputs at kept positions.
+- for every module with masks (including ISAB and bidirectional cross-attention), changing masked
+  tokens doesn't change the outputs at kept positions.
 
 ## Adding a new attention type
 

@@ -14,3 +14,7 @@ memory-compressed-attention==0.0.7
 rela-transformer==0.0.7
 axial-attention==0.6.1
 rotary-embedding-torch==0.9.1
+isab-pytorch==0.3.0
+bidirectional-cross-attention==0.1.0
+segformer-pytorch==0.0.6
+timesformer-pytorch==0.4.1
