@@ -291,6 +291,14 @@ fn causal_modules_do_not_leak_future() -> Result<()> {
                     mk(),
                 )?),
             ),
+            (
+                "memory_compressed",
+                Box::new(MemoryCompressedAttention::new(dim, 4, true, 3, mk())?),
+            ),
+            (
+                "rela",
+                Box::new(ReLA::new(dim, 4, 8, true, 2, false, mk())?),
+            ),
         ]
     };
     for (name, m) in cases {
@@ -341,6 +349,18 @@ fn all_modules_preserve_shape() -> Result<()> {
                 mk(),
             )?),
         ),
+        (
+            "fastformer",
+            Box::new(Fastformer::new(dim, 4, 8, true, mk())?),
+        ),
+        (
+            "memory_compressed",
+            Box::new(MemoryCompressedAttention::new(dim, 4, false, 3, mk())?),
+        ),
+        (
+            "rela",
+            Box::new(ReLA::new(dim, 4, 8, false, 2, true, mk())?),
+        ),
     ];
     for (name, m) in &with_mask {
         assert_eq!(m.forward(&x, Some(&mask))?.dims(), &[b, n, dim], "{name}");
@@ -373,5 +393,88 @@ fn linformer_rejects_too_long_sequences() -> Result<()> {
     let attn = LinformerAttention::new(32, 16, 8, 4, 8, true, vb().1)?;
     let x = randn(&mut Rng::new(1), &[1, 17, 32])?;
     assert!(attn.forward(&x, None).is_err());
+    Ok(())
+}
+
+/// Changing the content of masked-out tokens must not change the outputs at kept positions.
+#[test]
+fn masked_tokens_do_not_affect_kept_positions() -> Result<()> {
+    let (b, n, dim, keep) = (2, 30, 32, 24); // last 6 tokens masked: two whole blocks for cf = 3
+    let mut rng = Rng::new(11);
+    let x = randn(&mut rng, &[b, n, dim])?;
+    let noise = randn(&mut rng, &[b, n - keep, dim])?;
+    let x2 = Tensor::cat(&[&x.narrow(1, 0, keep)?, &noise], 1)?;
+    let mask = padding_mask(b, n, keep)?;
+    let mk = || vb().1;
+    let cases: Vec<(&str, Box<dyn SelfAttention>)> = vec![
+        (
+            "mha",
+            Box::new(Attention::new(
+                AttentionConfig::new(dim, 4, 8).num_mem_kv(2),
+                mk(),
+            )?),
+        ),
+        (
+            "memory_efficient",
+            Box::new(MemoryEfficientAttention::new(dim, 4, 8, false, 8, 8, mk())?),
+        ),
+        (
+            "linear",
+            Box::new(LinearAttention::new(dim, 4, 8, false, mk())?),
+        ),
+        (
+            "local",
+            Box::new(LocalMHA::new(
+                dim,
+                4,
+                8,
+                LocalAttentionConfig::new(8, false),
+                true,
+                mk(),
+            )?),
+        ),
+        (
+            "nystrom",
+            Box::new(NystromAttention::new(dim, 4, 8, 6, 6, false, 33, mk())?),
+        ),
+        (
+            "fastformer",
+            Box::new(Fastformer::new(dim, 4, 8, false, mk())?),
+        ),
+        (
+            "memory_compressed",
+            Box::new(MemoryCompressedAttention::new(dim, 4, false, 3, mk())?),
+        ),
+        (
+            "rela",
+            Box::new(ReLA::new(dim, 4, 8, false, 2, false, mk())?),
+        ),
+    ];
+    for (name, m) in cases {
+        let y1 = m.forward(&x, Some(&mask))?.narrow(1, 0, keep)?;
+        let y2 = m.forward(&x2, Some(&mask))?.narrow(1, 0, keep)?;
+        let diff = max_abs_diff(&y1, &y2)?;
+        assert!(
+            diff < 1e-5,
+            "{name}: masked tokens changed kept outputs by {diff}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn axial_attention_shapes() -> Result<()> {
+    let mut rng = Rng::new(5);
+    for (shape, dims, dim_index) in [
+        (vec![2, 5, 6, 32], 2, -1isize),
+        (vec![2, 32, 5, 6], 2, 1),
+        (vec![1, 3, 4, 5, 32], 3, -1),
+    ] {
+        for sum in [true, false] {
+            let attn = AxialAttention::new(32, dims, 4, None, dim_index, sum, vb().1)?;
+            let x = randn(&mut rng, &shape)?;
+            assert_eq!(attn.forward(&x)?.dims(), shape.as_slice());
+        }
+    }
     Ok(())
 }

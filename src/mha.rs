@@ -18,14 +18,49 @@
 //! * per-head output scale (`head_scale`, NormFormer)
 //! * value / output gating (`gate_values`, `output_gate`; per-dimension, full rank)
 //! * learned per-head attention sinks (`head_learned_sink`, as in gpt-oss)
+//! * T5 relative position bias and dynamic position bias (`rel_pos`, loaded from `rel_pos.*`)
 //! * talking-heads attention (`pre_talking_heads`, `post_talking_heads`, Shazeer et al. 2020)
 
 use candle_core::{D, Result, Tensor};
 use candle_nn::{Init, Linear, Module, VarBuilder, linear_no_bias};
 
 use crate::SelfAttention;
-use crate::positional::{RotaryEmbedding, RotaryLayout, alibi_bias};
+use crate::positional::{
+    DynamicPositionBias, RelativePositionBias, RotaryEmbedding, RotaryLayout, alibi_bias,
+};
 use crate::utils::{MASK_VALUE, causal_mask, masked_fill, merge_heads, mm, repeat_kv, split_heads};
+
+/// Learned relative position bias (x-transformers' `rel_pos_bias` / `dynamic_pos_bias`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum RelPosBias {
+    /// T5 bucketed bias, scaled by `dim_head^0.5`. x-transformers defaults: 32 buckets, max distance 128.
+    T5 {
+        num_buckets: usize,
+        max_distance: usize,
+    },
+    /// MLP over distances. x-transformers uses `dim = model_dim / 4`, `depth = 2`.
+    Dynamic {
+        dim: usize,
+        depth: usize,
+        log_distance: bool,
+        norm: bool,
+    },
+}
+
+#[derive(Debug, Clone)]
+enum RelPosModule {
+    T5(RelativePositionBias),
+    Dynamic(DynamicPositionBias),
+}
+
+impl RelPosModule {
+    fn forward(&self, i: usize, j: usize) -> Result<Tensor> {
+        match self {
+            Self::T5(m) => m.forward(i, j),
+            Self::Dynamic(m) => m.forward(i, j),
+        }
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct AttentionConfig {
@@ -39,6 +74,8 @@ pub struct AttentionConfig {
     /// Rotary features per head. `None` means `dim_head / 2` (x-transformers' default).
     pub rotary_dim: Option<usize>,
     pub alibi: bool,
+    /// Learned relative position bias (mutually exclusive with `alibi`).
+    pub rel_pos: Option<RelPosBias>,
     /// Feature dim of the cross-attention context. `None` means `dim`.
     pub dim_context: Option<usize>,
     /// L2-normalise q and k (in `qk_norm_groups` groups) and use `qk_norm_scale` as the softmax
@@ -82,6 +119,7 @@ impl AttentionConfig {
             rotary: false,
             rotary_dim: None,
             alibi: false,
+            rel_pos: None,
             dim_context: None,
             qk_norm: false,
             qk_norm_groups: 1,
@@ -118,6 +156,10 @@ impl AttentionConfig {
     }
     pub fn alibi(mut self, alibi: bool) -> Self {
         self.alibi = alibi;
+        self
+    }
+    pub fn rel_pos(mut self, rel_pos: RelPosBias) -> Self {
+        self.rel_pos = Some(rel_pos);
         self
     }
     pub fn dim_context(mut self, dim_context: usize) -> Self {
@@ -339,6 +381,7 @@ pub struct Attention {
     to_v_gate: Option<Linear>,
     to_output_gate: Option<Linear>,
     head_attn_sink: Option<Tensor>,
+    rel_pos: Option<RelPosModule>,
 }
 
 impl Attention {
@@ -426,6 +469,37 @@ impl Attention {
             .output_gate
             .then(|| zero_linear(inner, "to_output_gate"))
             .transpose()?;
+        assert!(
+            !(cfg.alibi && cfg.rel_pos.is_some()),
+            "use either alibi or rel_pos, not both"
+        );
+        let rel_pos = match &cfg.rel_pos {
+            None => None,
+            Some(RelPosBias::T5 {
+                num_buckets,
+                max_distance,
+            }) => Some(RelPosModule::T5(RelativePositionBias::new(
+                cfg.heads,
+                *num_buckets,
+                *max_distance,
+                cfg.causal,
+                (cfg.dim_head as f64).sqrt(),
+                vb.pp("rel_pos"),
+            )?)),
+            Some(RelPosBias::Dynamic {
+                dim,
+                depth,
+                log_distance,
+                norm,
+            }) => Some(RelPosModule::Dynamic(DynamicPositionBias::new(
+                *dim,
+                cfg.heads,
+                *depth,
+                *log_distance,
+                *norm,
+                vb.pp("rel_pos"),
+            )?)),
+        };
         let head_attn_sink = cfg
             .head_learned_sink
             .then(|| {
@@ -448,6 +522,7 @@ impl Attention {
             to_v_gate,
             to_output_gate,
             head_attn_sink,
+            rel_pos,
             cfg,
         })
     }
@@ -494,15 +569,14 @@ impl Attention {
         };
 
         // Position biases cover the real keys only; memory slots get a zero bias.
+        let (i, j) = (q.dim(2)?, k.dim(2)?);
         let mut bias = if self.cfg.alibi {
-            Some(alibi_bias(
-                self.cfg.heads,
-                q.dim(2)?,
-                k.dim(2)?,
-                x.device(),
-            )?)
+            Some(alibi_bias(self.cfg.heads, i, j, x.device())?)
         } else {
-            None
+            self.rel_pos
+                .as_ref()
+                .map(|rp| rp.forward(i, j))
+                .transpose()?
         };
 
         let (mut k, mut v) = (k, v);

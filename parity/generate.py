@@ -34,14 +34,15 @@ def make_mask(n, masked_tail):
 
 
 def perturb_extras(module, std=0.3):
-    """Add noise to every parameter except the main q/k/v/out projections.
+    """Add noise to every trainable parameter except the main q/k/v/out projections.
 
     Many extras start at an identity or zero (talking heads use `dirac_`, gates start at zero, scales at
     one), and at those values a wrong implementation can still match PyTorch.
     """
     with torch.no_grad():
         for name, p in module.named_parameters():
-            if not name.startswith(("to_q.", "to_k.", "to_v.", "to_out.")):
+            # Skip frozen parameters such as rotary-embedding-torch's `freqs`.
+            if p.requires_grad and not name.startswith(("to_q.", "to_k.", "to_v.", "to_kv.", "to_qkv.", "to_out.")):
                 p.add_(torch.randn_like(p) * std)
 
 
@@ -50,7 +51,9 @@ def perturb_extras(module, std=0.3):
 
 
 def x_transformers_attention(cfg):
-    from x_transformers.x_transformers import AlibiPositionalBias, Attention, RotaryEmbedding
+    from x_transformers.x_transformers import (
+        AlibiPositionalBias, Attention, DynamicPositionBias, RelativePositionBias, RotaryEmbedding,
+    )
 
     kwargs = dict(heads=cfg["heads"], dim_head=cfg["dim_head"], causal=cfg["causal"])
     if cfg.get("kv_heads"):
@@ -60,10 +63,24 @@ def x_transformers_attention(cfg):
     # Extra x-transformers Attention kwargs, passed through verbatim (Rust reads the same keys).
     kwargs.update(cfg.get("xt", {}))
     attn = Attention(cfg["dim"], **kwargs)
-    if cfg.get("perturb"):
-        perturb_extras(attn)
     rotary = RotaryEmbedding(cfg["rotary_dim"]) if cfg.get("rotary_dim") else None
     alibi = AlibiPositionalBias(heads=cfg["heads"]) if cfg.get("alibi") else None
+
+    # Learned position biases live on AttentionLayers in x-transformers. Built the same way here and
+    # attached as `attn.rel_pos`, so their weights are saved under `rel_pos.*`.
+    rp = cfg.get("rel_pos")
+    if rp and rp["kind"] == "t5":
+        attn.rel_pos = RelativePositionBias(
+            scale=cfg["dim_head"] ** 0.5, causal=cfg["causal"], heads=cfg["heads"],
+            num_buckets=rp["num_buckets"], max_distance=rp["max_distance"],
+        )
+    elif rp and rp["kind"] == "dynamic":
+        attn.rel_pos = DynamicPositionBias(
+            dim=rp["dim"], heads=cfg["heads"], depth=rp["depth"],
+            log_distance=rp["log_distance"], norm=rp["norm"],
+        )
+    if cfg.get("perturb"):
+        perturb_extras(attn)
 
     def fwd(m, x, mask, context, context_mask):
         kw = {}
@@ -71,6 +88,8 @@ def x_transformers_attention(cfg):
             kw["rotary_pos_emb"] = rotary.forward_from_seq_len(x.shape[1])
         if alibi is not None:
             kw["rel_pos"] = alibi
+        if rp:
+            kw["rel_pos"] = m.rel_pos
         if context is not None:
             return m(x, context=context, context_mask=context_mask, **kw)
         return m(x, mask=mask, **kw)
@@ -142,6 +161,65 @@ def local_mha(cfg):
     return m, lambda m, x, mask, *_: m(x, mask=mask)
 
 
+def fastformer(cfg):
+    from fast_transformer_pytorch.fast_transformer_pytorch import FastAttention
+    from rotary_embedding_torch import RotaryEmbedding
+
+    class DropCacheKey(torch.nn.Module):
+        """fast-transformer-pytorch 0.0.4 passes `cache_key=`, which rotary-embedding-torch 0.9 removed."""
+
+        def __init__(self, rot):
+            super().__init__()
+            self.rot = rot
+
+        def forward(self, t, cache_key=None):
+            return self.rot(t)
+
+    kw = dict(max_seq_len=cfg["n"], pos_emb=DropCacheKey(RotaryEmbedding(cfg["dim_head"] // 2))) if cfg["rotary"] else {}
+    m = FastAttention(cfg["dim"], heads=cfg["heads"], dim_head=cfg["dim_head"], **kw)
+    # With default init the pooling logits are tiny and the pooling is nearly uniform, which hides
+    # mistakes in what gets pooled. Make the pooling selective.
+    perturb_extras(m, std=1.5)
+
+    def fwd(m, x, mask, *_):
+        # The PyTorch module requires a mask; all-ones is the same as no mask.
+        mask = mask if mask is not None else torch.ones(x.shape[:2], dtype=torch.bool)
+        return m(x, mask=mask)
+
+    return m, fwd
+
+
+def memory_compressed(cfg):
+    from memory_compressed_attention import MemoryCompressedAttention
+
+    m = MemoryCompressedAttention(
+        cfg["dim"], heads=cfg["heads"], causal=cfg["causal"], compression_factor=cfg["compression_factor"],
+    )
+    perturb_extras(m)  # null_k / null_v start at zero
+    return m, lambda m, x, mask, *_: m(x, input_mask=mask)
+
+
+def rela(cfg):
+    from rela_transformer.rela_transformer import ReLA
+
+    m = ReLA(
+        dim=cfg["dim"], causal=cfg["causal"], dim_head=cfg["dim_head"], heads=cfg["heads"],
+        num_memory_kv=cfg["num_memory_kv"], relu_squared=cfg["relu_squared"],
+    )
+    perturb_extras(m)  # gated RMSNorm weights start at one
+    return m, lambda m, x, mask, *_: m(x, mask=mask)
+
+
+def axial(cfg):
+    from axial_attention import AxialAttention
+
+    m = AxialAttention(
+        dim=cfg["dim"], num_dimensions=cfg["num_dimensions"], heads=cfg["heads"],
+        dim_index=cfg["dim_index"], sum_axial_out=cfg["sum_axial_out"],
+    )
+    return m, lambda m, x, *_: m(x)
+
+
 BUILDERS = {
     "mha": x_transformers_attention,
     "memory_efficient": memory_efficient,
@@ -150,6 +228,10 @@ BUILDERS = {
     "linformer": linformer,
     "nystrom": nystrom,
     "local_mha": local_mha,
+    "fastformer": fastformer,
+    "memory_compressed": memory_compressed,
+    "rela": rela,
+    "axial": axial,
 }
 
 # ---------------------------------------------------------------------------- cases
@@ -181,6 +263,10 @@ CASES = {
     "mha_both_gates_cross": dict(module="mha", n=12, masked_tail=0, causal=False, dim_context=24, context_len=17, context_masked_tail=4, perturb=True, xt=dict(gate_values=True, output_gate=True), **H),
     "mha_attn_sink": dict(module="mha", n=24, masked_tail=5, causal=True, alibi=True, perturb=True, xt=dict(head_learned_sink=True), **H),
     "mha_attn_sink_topk_talking": dict(module="mha", n=24, masked_tail=0, causal=False, kv_heads=2, perturb=True, xt=dict(head_learned_sink=True, sparse_topk=4, post_talking_heads=True), **H),
+    "mha_t5_bias": dict(module="mha", n=24, masked_tail=5, causal=False, rel_pos=dict(kind="t5", num_buckets=8, max_distance=16), **H),
+    "mha_t5_bias_causal_mem": dict(module="mha", n=40, masked_tail=0, causal=True, rel_pos=dict(kind="t5", num_buckets=12, max_distance=20), xt=dict(num_mem_kv=2), **H),
+    "mha_dynamic_bias": dict(module="mha", n=24, masked_tail=5, causal=True, rel_pos=dict(kind="dynamic", dim=8, depth=2, log_distance=False, norm=False), **H),
+    "mha_dynamic_bias_log_norm": dict(module="mha", n=24, masked_tail=0, causal=False, kv_heads=2, perturb=True, rel_pos=dict(kind="dynamic", dim=8, depth=3, log_distance=True, norm=True), **H),
     "mha_qk_norm_dim_scale": dict(module="mha", n=24, masked_tail=0, causal=True, kv_heads=2, perturb=True, xt=dict(qk_norm=True, qk_norm_dim_scale=True), **H),
     # memory-efficient-attention-pytorch
     "memory_efficient": dict(module="memory_efficient", n=50, masked_tail=9, causal=False, q_bucket_size=16, k_bucket_size=8, **H),
@@ -204,6 +290,19 @@ CASES = {
     "local_mha_causal_windows": dict(module="local_mha", n=64, masked_tail=0, window_size=16, causal=True, exact_windowsize=False, **H),
     # Non-multiple length: lucidrains only masks autopadded keys via the key mask, so pass one.
     "local_mha_padded_mask": dict(module="local_mha", n=50, masked_tail=7, window_size=16, causal=False, exact_windowsize=True, **H),
+    # fast-transformer-pytorch (Fastformer)
+    "fastformer": dict(module="fastformer", n=30, masked_tail=6, rotary=False, **H),
+    "fastformer_rotary": dict(module="fastformer", n=30, masked_tail=0, rotary=True, **H),
+    # memory-compressed-attention (masks are not compared: the upstream key mask is inverted)
+    "memory_compressed": dict(module="memory_compressed", n=31, masked_tail=0, causal=False, compression_factor=3, dim=DIM, heads=4),
+    "memory_compressed_causal": dict(module="memory_compressed", n=31, masked_tail=0, causal=True, compression_factor=4, dim=DIM, heads=4),
+    # rela-transformer
+    "rela": dict(module="rela", n=24, masked_tail=5, causal=False, num_memory_kv=0, relu_squared=False, **H),
+    "rela_causal_mem_squared": dict(module="rela", n=24, masked_tail=0, causal=True, num_memory_kv=3, relu_squared=True, **H),
+    # axial-attention (`shape` = full input shape)
+    "axial_2d": dict(module="axial", shape=[2, 5, 6, DIM], masked_tail=0, num_dimensions=2, dim_index=-1, sum_axial_out=True, dim=DIM, heads=4),
+    "axial_2d_channels_first": dict(module="axial", shape=[2, DIM, 5, 6], masked_tail=0, num_dimensions=2, dim_index=1, sum_axial_out=True, dim=DIM, heads=4),
+    "axial_3d_sequential": dict(module="axial", shape=[2, 3, 4, 5, DIM], masked_tail=0, num_dimensions=3, dim_index=-1, sum_axial_out=False, dim=DIM, heads=4),
 }
 
 
@@ -212,9 +311,13 @@ def generate(name, cfg, seed):
     module, fwd = BUILDERS[cfg["module"]](cfg)
     module.eval()
 
-    n = cfg["n"]
-    x = torch.randn(BATCH, n, cfg["dim"])
-    mask = make_mask(n, cfg["masked_tail"]) if cfg["masked_tail"] else None
+    if "shape" in cfg:
+        x = torch.randn(*cfg["shape"])
+        mask = None
+    else:
+        n = cfg["n"]
+        x = torch.randn(BATCH, n, cfg["dim"])
+        mask = make_mask(n, cfg["masked_tail"]) if cfg["masked_tail"] else None
     context = context_mask = None
     if cfg.get("context_len"):
         context = torch.randn(BATCH, cfg["context_len"], cfg["dim_context"])

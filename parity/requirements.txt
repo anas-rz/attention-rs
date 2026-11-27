@@ -9,3 +9,8 @@ performer-pytorch==1.1.4
 linformer==0.2.3
 nystrom-attention==0.0.14
 local-attention==1.11.2
+fast-transformer-pytorch==0.0.4
+memory-compressed-attention==0.0.7
+rela-transformer==0.0.7
+axial-attention==0.6.1
+rotary-embedding-torch==0.9.1

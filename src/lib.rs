@@ -13,15 +13,23 @@
 //! | [`linformer::LinformerAttention`] | Wang 2020 | `linformer` |
 //! | [`nystrom::NystromAttention`] | Xiong 2021 | `nystrom-attention` |
 //! | [`local::LocalMHA`] | Beltagy 2020 (sliding window) | `local-attention` |
+//! | [`fastformer::Fastformer`] | Wu 2021 | `fast-transformer-pytorch` |
+//! | [`memory_compressed::MemoryCompressedAttention`] | Liu 2018 | `memory-compressed-attention` |
+//! | [`rela::ReLA`] | Zhang 2021 | `rela-transformer` |
+//! | [`axial::AxialAttention`] | Ho 2019 | `axial-attention` |
 
+pub mod axial;
+pub mod fastformer;
 pub mod linear;
 pub mod linformer;
 pub mod local;
+pub mod memory_compressed;
 pub mod memory_efficient;
 pub mod mha;
 pub mod nystrom;
 pub mod performer;
 pub mod positional;
+pub mod rela;
 pub mod utils;
 
 pub use candle_core::{Result, Tensor};
@@ -34,11 +42,15 @@ pub trait SelfAttention {
 
 pub mod prelude {
     pub use crate::SelfAttention;
+    pub use crate::axial::AxialAttention;
+    pub use crate::fastformer::Fastformer;
     pub use crate::linear::LinearAttention;
     pub use crate::linformer::LinformerAttention;
     pub use crate::local::{LocalAttentionConfig, LocalMHA};
+    pub use crate::memory_compressed::MemoryCompressedAttention;
     pub use crate::memory_efficient::MemoryEfficientAttention;
     pub use crate::mha::{Attention, AttentionConfig};
     pub use crate::nystrom::NystromAttention;
     pub use crate::performer::PerformerAttention;
+    pub use crate::rela::ReLA;
 }

@@ -12,6 +12,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use attention_rs::mha::RelPosBias;
 use attention_rs::performer::Stabilizer;
 use attention_rs::prelude::*;
 use candle_core::{DType, Device, Result, Tensor};
@@ -140,7 +141,8 @@ fn apply_xt_options(mut cfg: AttentionConfig, fx: &Fixture) -> AttentionConfig {
 /// Build the Rust counterpart of the fixture's PyTorch module and run it.
 fn run(fx: &Fixture) -> Result<Tensor> {
     let vb = fx.var_builder();
-    let (dim, heads, dim_head) = (fx.usize("dim"), fx.usize("heads"), fx.usize("dim_head"));
+    let (dim, heads) = (fx.usize("dim"), fx.usize("heads"));
+    let dim_head = fx.opt_usize("dim_head").unwrap_or(dim / heads);
     let causal = fx.bool("causal");
     let x = fx.get("x").expect("x");
     let mask = fx.get("mask");
@@ -157,6 +159,23 @@ fn run(fx: &Fixture) -> Result<Tensor> {
             }
             if fx.bool("alibi") {
                 cfg = cfg.alibi(true);
+            }
+            if let Some(rp) = fx.cfg.get("rel_pos") {
+                let get = |k: &str| rp[k].as_u64().expect(k) as usize;
+                let flag = |k: &str| rp[k].as_bool().expect(k);
+                cfg = cfg.rel_pos(match rp["kind"].as_str().expect("kind") {
+                    "t5" => RelPosBias::T5 {
+                        num_buckets: get("num_buckets"),
+                        max_distance: get("max_distance"),
+                    },
+                    "dynamic" => RelPosBias::Dynamic {
+                        dim: get("dim"),
+                        depth: get("depth"),
+                        log_distance: flag("log_distance"),
+                        norm: flag("norm"),
+                    },
+                    other => panic!("unknown rel_pos kind {other}"),
+                });
             }
             cfg = apply_xt_options(cfg, fx);
             if let Some(dc) = fx.opt_usize("dim_context") {
@@ -213,6 +232,42 @@ fn run(fx: &Fixture) -> Result<Tensor> {
             let cfg = LocalAttentionConfig::new(fx.usize("window_size"), causal)
                 .exact_windowsize(fx.bool("exact_windowsize"));
             Box::new(LocalMHA::new(dim, heads, dim_head, cfg, true, vb)?)
+        }
+        "fastformer" => Box::new(Fastformer::new(
+            dim,
+            heads,
+            dim_head,
+            fx.bool("rotary"),
+            vb,
+        )?),
+        "memory_compressed" => Box::new(MemoryCompressedAttention::new(
+            dim,
+            heads,
+            causal,
+            fx.usize("compression_factor"),
+            vb,
+        )?),
+        "rela" => Box::new(ReLA::new(
+            dim,
+            heads,
+            dim_head,
+            causal,
+            fx.usize("num_memory_kv"),
+            fx.bool("relu_squared"),
+            vb,
+        )?),
+        "axial" => {
+            let dim_index = fx.cfg["dim_index"].as_i64().expect("dim_index") as isize;
+            let attn = AxialAttention::new(
+                dim,
+                fx.usize("num_dimensions"),
+                heads,
+                None,
+                dim_index,
+                fx.bool("sum_axial_out"),
+                vb,
+            )?;
+            return attn.forward(x);
         }
         other => panic!("unknown module {other}"),
     };
@@ -274,6 +329,10 @@ parity_tests!(
     mha_both_gates_cross,
     mha_attn_sink,
     mha_attn_sink_topk_talking,
+    mha_t5_bias,
+    mha_t5_bias_causal_mem,
+    mha_dynamic_bias,
+    mha_dynamic_bias_log_norm,
     memory_efficient,
     memory_efficient_causal,
     linear,
@@ -289,6 +348,15 @@ parity_tests!(
     local_mha_causal,
     local_mha_causal_windows,
     local_mha_padded_mask,
+    fastformer,
+    fastformer_rotary,
+    memory_compressed,
+    memory_compressed_causal,
+    rela,
+    rela_causal_mem_squared,
+    axial_2d,
+    axial_2d_channels_first,
+    axial_3d_sequential,
 );
 
 /// Every fixture on disk must have a test, so new Python cases can't be silently skipped.

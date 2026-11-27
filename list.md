@@ -55,8 +55,8 @@ drives `x_transformers.Attention`. The flag names are x-transformers' constructo
 | | LASER attention | `laser`, `laser_softclamp_value` | Attention over exponentiated values (log-space output) | 🟡 |
 | | Data-dependent ALiBi (Forgetting Transformer) | `data_dependent_alibi*` | Learned, input-dependent decay bias | 🟡 |
 | | Contextual position encoding (CoPE) | `use_cope`, `cope_*` | Positions counted by gates instead of token index | 🟡 |
-| | T5 relative position bias | `RelativePositionBias` | Bucketed learned relative bias | 🟢 |
-| | Dynamic position bias | `DynamicPositionBias` | MLP over relative distance → bias | 🟢 |
+| ✅ | T5 relative position bias | `RelativePositionBias` | Bucketed learned relative bias | 🟢 |
+| ✅ | Dynamic position bias | `DynamicPositionBias` | MLP over relative distance → bias | 🟢 |
 | | Relative projection bias | `use_rel_proj_pos_bias`, `rel_proj_*` | Distance-basis relative bias | 🟡 |
 | | Polar positional embedding | `PolarEmbedding` (also repo `PoPE-pytorch`) | Polar-coordinate alternative to RoPE | 🟡 |
 | | Partial-head / q-k-v-o RoPE | `rotate_num_heads`, `qkvo_rope` | RoPE on a subset of heads; rotate v and o too | 🟢 |
@@ -80,8 +80,8 @@ drives `x_transformers.Attention`. The flag names are x-transformers' constructo
 | | H-Transformer-1D | `h-transformer-1d` | Hierarchical (multi-resolution) attention, linear cost | 🟡 |
 | | Long-Short Transformer | `long-short-transformer` | Local window + dynamic low-rank global projection | 🟡 |
 | | FLASH / Gated Attention Unit | `FLASH-pytorch` | GAU with mixed chunk attention ("Transformer Quality in Linear Time") | 🟡 |
-| | Fastformer (additive attention) | `fast-transformer-pytorch` | Global query/key vectors via additive attention | 🟢 |
-| | Memory-compressed attention | `memory-compressed-attention` | Strided conv compresses keys/values | 🟢 |
+| ✅ | Fastformer (additive attention) | `fast-transformer-pytorch` | Global query/key vectors via additive attention | 🟢 |
+| ✅ | Memory-compressed attention | `memory-compressed-attention` | Strided conv compresses keys/values | 🟢 |
 | | Native Sparse Attention (DeepSeek) | `native-sparse-attention-pytorch` | Compressed + selected + sliding-window branches | 🔴 |
 | | Taylor-series linear attention | `taylor-series-linear-attention` | 2nd-order Taylor feature map for exp | 🟡 |
 | | Agent attention | `agent-attention-pytorch` | Small set of agent tokens mediates q→k | 🟡 |
@@ -89,7 +89,7 @@ drives `x_transformers.Attention`. The flag names are x-transformers' constructo
 | | CoLT5 conditional attention | `CoLT5-attention` | Router picks heavy tokens for full attention | 🟡 |
 | | Mixture of attention | `mixture-of-attention` | Route tokens to different attention experts | 🟡 |
 | | Coordinate-descent attention | `coordinate-descent-attention` | Differentiable top-k via coordinate descent | 🟡 |
-| | ReLA (rectified linear attention) | `rela-transformer` | ReLU instead of softmax, plus normalisation | 🟢 |
+| ✅ | ReLA (rectified linear attention) | `rela-transformer` | ReLU instead of softmax, plus normalisation | 🟢 |
 | | All-normalization transformer | `all-normalization-transformer` | Softmax replaced with normalisation | 🟢 |
 | | Mega | `Mega-pytorch` | Single-head gated attention + multi-headed EMA | 🟡 |
 | | Lookahead keys attention | `lookahead-keys-attention` | Causal attention where keys can see ahead | 🟡 |
@@ -159,7 +159,7 @@ drives `x_transformers.Attention`. The flag names are x-transformers' constructo
 | | Name | Repo | What it is | Effort |
 |---|---|---|---|---|
 | | ViT attention variants | `vit-pytorch` | ViT, CaiT (talking heads, class attention), CrossViT, Twins, RegionViT, MaxViT, … — the repo has many | 🟡 each |
-| | Axial attention | `axial-attention` | Attend along one axis of a multi-dimensional tensor at a time | 🟢 |
+| ✅ | Axial attention | `axial-attention` | Attend along one axis of a multi-dimensional tensor at a time | 🟢 |
 | | Halo attention | `halonet-pytorch` | Blocked local attention with a halo of neighbours | 🟡 |
 | | Lambda layers | `lambda-networks` | Linear functions ("lambdas") summarising context | 🟡 |
 | | Global self-attention network | `global-self-attention-network` | Content + axial positional attention backbone | 🟡 |
@@ -207,7 +207,7 @@ drives `x_transformers.Attention`. The flag names are x-transformers' constructo
 | | Axial / pixel RoPE, xPos, learned freqs | `rotary-embedding-torch` | The rest of rotary-embedding-torch | 🟢 |
 | | Axial positional embedding | `axial-positional-embedding` | Factorised absolute positions | 🟢 |
 | | PoPE | `PoPE-pytorch` | Polar-coordinate positional embedding | 🟡 |
-| | T5 relative bias, dynamic bias, CoPE | `x-transformers` | See section 1 | 🟢–🟡 |
+| | CoPE (T5 and dynamic bias ✅) | `x-transformers` | See section 1 | 🟢–🟡 |
 
 ---
 

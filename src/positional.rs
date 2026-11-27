@@ -144,3 +144,205 @@ pub fn alibi_bias(heads: usize, i: usize, j: usize, device: &Device) -> Result<T
         .collect();
     Tensor::from_vec(data, (heads, i, j), device)
 }
+
+/// T5 relative-position bucket, exactly as x-transformers' `RelativePositionBias._relative_position_bucket`
+/// (`relative_position = k_pos - q_pos`; the log is evaluated in f32 and truncated, like PyTorch).
+pub fn t5_relative_position_bucket(
+    relative_position: i64,
+    causal: bool,
+    num_buckets: usize,
+    max_distance: usize,
+) -> usize {
+    let mut n = -relative_position;
+    let mut num_buckets = num_buckets as i64;
+    let mut ret = 0i64;
+    if !causal {
+        num_buckets /= 2;
+        if n < 0 {
+            ret += num_buckets;
+        }
+        n = n.abs();
+    } else {
+        n = n.max(0);
+    }
+    let max_exact = num_buckets / 2;
+    if n < max_exact {
+        return (ret + n) as usize;
+    }
+    let log_ratio =
+        (n as f32 / max_exact as f32).ln() / (max_distance as f32 / max_exact as f32).ln();
+    let large = max_exact + (log_ratio * (num_buckets - max_exact) as f32) as i64;
+    (ret + large.min(num_buckets - 1)) as usize
+}
+
+/// T5-style bucketed relative position bias (Raffel et al.), x-transformers' `RelativePositionBias`.
+///
+/// Parameter: `relative_attention_bias.weight` `(num_buckets, heads)`. The bias is multiplied by
+/// `scale` (x-transformers uses `dim_head^0.5`, because it is added after the logits are scaled).
+#[derive(Debug, Clone)]
+pub struct RelativePositionBias {
+    embedding: Tensor,
+    scale: f64,
+    causal: bool,
+    num_buckets: usize,
+    max_distance: usize,
+}
+
+impl RelativePositionBias {
+    pub fn new(
+        heads: usize,
+        num_buckets: usize,
+        max_distance: usize,
+        causal: bool,
+        scale: f64,
+        vb: candle_nn::VarBuilder,
+    ) -> Result<Self> {
+        let embedding = vb.pp("relative_attention_bias").get_with_hints(
+            (num_buckets, heads),
+            "weight",
+            candle_nn::Init::Randn {
+                mean: 0.0,
+                stdev: 1.0,
+            },
+        )?;
+        Ok(Self {
+            embedding,
+            scale,
+            causal,
+            num_buckets,
+            max_distance,
+        })
+    }
+
+    /// `(heads, i, j)` bias with queries right-aligned to keys.
+    pub fn forward(&self, i: usize, j: usize) -> Result<Tensor> {
+        let offset = j as i64 - i as i64;
+        let buckets: Vec<u32> = (0..i as i64)
+            .flat_map(|r| {
+                (0..j as i64).map(move |c| {
+                    t5_relative_position_bucket(
+                        c - (r + offset),
+                        self.causal,
+                        self.num_buckets,
+                        self.max_distance,
+                    ) as u32
+                })
+            })
+            .collect();
+        let idx = Tensor::from_vec(buckets, i * j, self.embedding.device())?;
+        let heads = self.embedding.dim(1)?;
+        let values = self
+            .embedding
+            .index_select(&idx, 0)?
+            .reshape((i, j, heads))?;
+        values.permute((2, 0, 1))?.contiguous()? * self.scale
+    }
+}
+
+/// Normalisation inside a [`DynamicPositionBias`] MLP layer.
+#[derive(Debug, Clone)]
+enum DpbNorm {
+    /// x-transformers' bias-less `LayerNorm` (`gamma` only), used in the first layer.
+    Gamma(Tensor),
+    /// `nn.LayerNorm` (`weight`, `bias`), used in the later layers.
+    Affine(Tensor, Tensor),
+}
+
+impl DpbNorm {
+    fn forward(&self, x: &Tensor) -> Result<Tensor> {
+        let mean = x.mean_keepdim(D::Minus1)?;
+        let xc = x.broadcast_sub(&mean)?;
+        let var = xc.sqr()?.mean_keepdim(D::Minus1)?;
+        let normed = xc.broadcast_div(&(var + 1e-5)?.sqrt()?)?;
+        match self {
+            Self::Gamma(g) => normed.broadcast_mul(g),
+            Self::Affine(w, b) => normed.broadcast_mul(w)?.broadcast_add(b),
+        }
+    }
+}
+
+/// Dynamic position bias (x-transformers' `DynamicPositionBias`, from SwinV2 / CrossFormer): an MLP maps
+/// each relative distance (optionally log-scaled) to a per-head bias.
+///
+/// Parameters: `mlp.{k}.0.{weight,bias}` (Linear), `mlp.0.1.gamma` / `mlp.{k}.1.{weight,bias}` (norms,
+/// when `norm`), and `mlp.{depth}.{weight,bias}` (output Linear).
+#[derive(Debug, Clone)]
+pub struct DynamicPositionBias {
+    layers: Vec<(candle_nn::Linear, Option<DpbNorm>)>,
+    out: candle_nn::Linear,
+    log_distance: bool,
+}
+
+impl DynamicPositionBias {
+    pub fn new(
+        dim: usize,
+        heads: usize,
+        depth: usize,
+        log_distance: bool,
+        norm: bool,
+        vb: candle_nn::VarBuilder,
+    ) -> Result<Self> {
+        assert!(depth >= 1, "dynamic position bias depth must be >= 1");
+        let mlp = vb.pp("mlp");
+        let mut layers = Vec::with_capacity(depth);
+        for k in 0..depth {
+            let layer = mlp.pp(k.to_string());
+            let d_in = if k == 0 { 1 } else { dim };
+            let linear = candle_nn::linear(d_in, dim, layer.pp("0"))?;
+            let norm = if !norm {
+                None
+            } else if k == 0 {
+                Some(DpbNorm::Gamma(layer.pp("1").get_with_hints(
+                    dim,
+                    "gamma",
+                    candle_nn::Init::Const(1.0),
+                )?))
+            } else {
+                let ln = layer.pp("1");
+                Some(DpbNorm::Affine(
+                    ln.get_with_hints(dim, "weight", candle_nn::Init::Const(1.0))?,
+                    ln.get_with_hints(dim, "bias", candle_nn::Init::Const(0.0))?,
+                ))
+            };
+            layers.push((linear, norm));
+        }
+        let out = candle_nn::linear(dim, heads, mlp.pp(depth.to_string()))?;
+        Ok(Self {
+            layers,
+            out,
+            log_distance,
+        })
+    }
+
+    /// `(heads, i, j)` bias with queries right-aligned to keys.
+    pub fn forward(&self, i: usize, j: usize) -> Result<Tensor> {
+        use candle_nn::Module;
+        let device = self.out.weight().device();
+        // Distances -(j-1) ..= (j-1), one MLP evaluation each.
+        let mut pos: Vec<f32> = (-(j as i64) + 1..j as i64).map(|p| p as f32).collect();
+        if self.log_distance {
+            pos.iter_mut()
+                .for_each(|p| *p = p.signum() * (p.abs() + 1.0).ln());
+        }
+        let mut h = Tensor::from_vec(pos, (2 * j - 1, 1), device)?;
+        for (linear, norm) in &self.layers {
+            h = linear.forward(&h)?;
+            if let Some(norm) = norm {
+                h = norm.forward(&h)?;
+            }
+            h = candle_nn::ops::silu(&h)?;
+        }
+        let table = self.out.forward(&h)?; // (2j - 1, heads)
+        let offset = j - i;
+        let idx: Vec<u32> = (0..i)
+            .flat_map(|r| (0..j).map(move |c| (r + offset + j - 1 - c) as u32))
+            .collect();
+        let idx = Tensor::from_vec(idx, i * j, device)?;
+        let heads = table.dim(1)?;
+        table
+            .index_select(&idx, 0)?
+            .reshape((i, j, heads))?
+            .permute((2, 0, 1))?
+            .contiguous()
+    }
+}

@@ -28,13 +28,17 @@ optional `(batch, seq)` `u8` key mask (`1` = keep). Parameter names follow lucid
 
 | Module | Paper | lucidrains repo | Causal | Mask |
 |---|---|---|---|---|
-| `mha::Attention` — MHA / MQA / GQA, RoPE, ALiBi, cross-attn, plus x-transformers options: QK-norm, memory kv, zero kv, talking heads, sparse top-k, logit soft-clamp, head scale, value/output gates, attention sinks | Vaswani '17, Shazeer '19, Ainslie '23 | `x-transformers` | ✅ | ✅ |
+| `mha::Attention` — MHA / MQA / GQA, RoPE, ALiBi, T5 and dynamic position bias, cross-attn, plus x-transformers options: QK-norm, memory kv, zero kv, talking heads, sparse top-k, logit soft-clamp, head scale, value/output gates, attention sinks | Vaswani '17, Shazeer '19, Ainslie '23 | `x-transformers` | ✅ | ✅ |
 | `memory_efficient::MemoryEfficientAttention` (exact, chunked online softmax) | Rabe & Staats '21 | `memory-efficient-attention-pytorch` | ✅ | ✅ |
 | `linear::LinearAttention` | Shen '18, Katharopoulos '20 | `linear-attention-transformer` | ✅ | ✅ |
 | `performer::PerformerAttention` (FAVOR+, orthogonal random features) | Choromanski '20 | `performer-pytorch` | ✅ | ✅ |
 | `linformer::LinformerAttention` | Wang '20 | `linformer` | — | — |
 | `nystrom::NystromAttention` (+ iterative pinv, conv residual) | Xiong '21 | `nystrom-attention` | — | ✅ |
 | `local::LocalMHA` (windowed, look-back/forward) | Beltagy '20 | `local-attention` | ✅ | ✅ |
+| `fastformer::Fastformer` (additive attention, optional rotary) | Wu '21 | `fast-transformer-pytorch` | — | ✅ |
+| `memory_compressed::MemoryCompressedAttention` (strided-conv compressed kv) | Liu '18 | `memory-compressed-attention` | ✅ | ✅ |
+| `rela::ReLA` (ReLU attention, gated RMSNorm) | Zhang '21 | `rela-transformer` | ✅ | ✅ |
+| `axial::AxialAttention` (N-D, channels first or last) | Ho '19 | `axial-attention` | — | — |
 
 Weight names and shapes match the PyTorch `state_dict`s, so lucidrains checkpoints load directly
 through `VarBuilder` (including Performer's `fast_attention.projection_matrix` and Nyström's
@@ -59,6 +63,13 @@ Conv2d-shaped `res_conv.weight`).
   sequence. Together with the `+eps` term, that lets future tokens affect past outputs. By default
   causal keys here are unshifted. `fast_attention_mut().set_causal_key_stabilizer(Stabilizer::PerSequence)`
   restores the exact PyTorch behaviour; the parity test uses it.
+- **Memory-compressed attention, masks:** the PyTorch key mask compares booleans the wrong way
+  round, so every valid query attends only to the null key. Here a compressed block is attendable
+  when any of its tokens is kept. Parity cases for this module don't use masks; a property test
+  covers the masking instead.
+- **ReLA with memory kv and a mask:** the PyTorch module expects the mask to already include the
+  memory slots (it fails otherwise). Here the mask covers the sequence and memory slots are always
+  kept.
 - **Local attention, non-multiple lengths:** keys in the autopadded tail are always masked;
   local-attention only masks them when a key mask is passed.
 
@@ -66,7 +77,7 @@ Conv2d-shaped `res_conv.weight`).
 
 `cargo test` runs two suites.
 
-**Parity with PyTorch** ([tests/parity.rs](tests/parity.rs)): 37 fixtures generated from the
+**Parity with PyTorch** ([tests/parity.rs](tests/parity.rs)): 50 fixtures generated from the
 lucidrains packages. Each one loads the PyTorch weights into the Rust module, runs the same inputs,
 and requires `max |rust - torch| <= 1e-5 + 1e-4 * max |torch|`. The observed differences are 1e-7 or
 less. The cases cover masks, causal mode, GQA/MQA, rotary, ALiBi, cross-attention, shared kv, landmark
@@ -93,25 +104,34 @@ To add a case, add it to `CASES` in [parity/generate.py](parity/generate.py) and
 ### Parity test log
 
 Last run: 2026-11-27, torch 2.14.0+cpu, f32 on CPU, batch 2, `dim = 32`, 4 heads × 8 dims.
-Tolerance is `1e-5 + 1e-4 · max|torch|`. Result: **37 / 37 cases pass**, worst difference 4.9e-07.
+Tolerance is `1e-5 + 1e-4 · max|torch|`. Result: **50 / 50 cases pass**, worst difference 4.8e-07.
 
 | Case | Reference | max \|rust − torch\| | Tolerance | Result |
 |---|---|---|---|---|
-| `linear` | linear-attention-transformer 0.19.1 | 2.24e-08 | 3.24e-05 | ✅ |
-| `linear_causal` | linear-attention-transformer 0.19.1 | 1.19e-07 | 8.36e-05 | ✅ |
-| `linformer` | linformer 0.2.3 | 7.45e-08 | 4.58e-05 | ✅ |
-| `linformer_share_kv` | linformer 0.2.3 | 1.19e-07 | 5.61e-05 | ✅ |
-| `local_mha` | local-attention 1.11.2 | 4.84e-08 | 3.73e-05 | ✅ |
-| `local_mha_causal` | local-attention 1.11.2 | 8.94e-08 | 1.03e-04 | ✅ |
-| `local_mha_causal_windows` | local-attention 1.11.2 | 6.43e-08 | 8.98e-05 | ✅ |
-| `local_mha_padded_mask` | local-attention 1.11.2 | 5.96e-08 | 3.54e-05 | ✅ |
-| `memory_efficient` | memory-efficient-attention-pytorch 0.1.6 | 4.84e-08 | 2.67e-05 | ✅ |
-| `memory_efficient_causal` | memory-efficient-attention-pytorch 0.1.6 | 5.96e-08 | 1.15e-04 | ✅ |
-| `nystrom` | nystrom-attention 0.0.14 | 1.49e-07 | 9.50e-05 | ✅ |
-| `nystrom_mask` | nystrom-attention 0.0.14 | 2.38e-07 | 8.38e-05 | ✅ |
-| `nystrom_no_residual` | nystrom-attention 0.0.14 | 4.92e-07 | 3.51e-05 | ✅ |
-| `performer` | performer-pytorch 1.1.4 | 5.96e-08 | 4.67e-05 | ✅ |
-| `performer_causal` | performer-pytorch 1.1.4 | 1.79e-07 | 8.58e-05 | ✅ |
+| `axial_2d` | axial-attention 0.6.1 | 1.34e-07 | 9.57e-05 | ✅ |
+| `axial_2d_channels_first` | axial-attention 0.6.1 | 1.49e-07 | 9.80e-05 | ✅ |
+| `axial_3d_sequential` | axial-attention 0.6.1 | 2.98e-08 | 2.83e-05 | ✅ |
+| `fastformer` | fast-transformer-pytorch 0.0.4 | 3.58e-07 | 2.45e-04 | ✅ |
+| `fastformer_rotary` | fast-transformer-pytorch 0.0.4 | 3.58e-07 | 2.84e-04 | ✅ |
+| `linear` | linear-attention-transformer 0.19.1 | 1.49e-08 | 3.01e-05 | ✅ |
+| `linear_causal` | linear-attention-transformer 0.19.1 | 1.19e-07 | 8.45e-05 | ✅ |
+| `linformer` | linformer 0.2.3 | 6.71e-08 | 5.00e-05 | ✅ |
+| `linformer_share_kv` | linformer 0.2.3 | 8.94e-08 | 7.17e-05 | ✅ |
+| `local_mha` | local-attention 1.11.2 | 8.94e-08 | 4.03e-05 | ✅ |
+| `local_mha_causal` | local-attention 1.11.2 | 8.94e-08 | 8.09e-05 | ✅ |
+| `local_mha_causal_windows` | local-attention 1.11.2 | 7.45e-08 | 8.74e-05 | ✅ |
+| `local_mha_padded_mask` | local-attention 1.11.2 | 6.71e-08 | 3.87e-05 | ✅ |
+| `memory_compressed` | memory-compressed-attention 0.0.7 | 1.79e-07 | 7.54e-05 | ✅ |
+| `memory_compressed_causal` | memory-compressed-attention 0.0.7 | 2.38e-07 | 9.46e-05 | ✅ |
+| `memory_efficient` | memory-efficient-attention-pytorch 0.1.6 | 5.96e-08 | 3.54e-05 | ✅ |
+| `memory_efficient_causal` | memory-efficient-attention-pytorch 0.1.6 | 8.94e-08 | 9.34e-05 | ✅ |
+| `nystrom` | nystrom-attention 0.0.14 | 1.79e-07 | 9.00e-05 | ✅ |
+| `nystrom_mask` | nystrom-attention 0.0.14 | 1.49e-07 | 7.11e-05 | ✅ |
+| `nystrom_no_residual` | nystrom-attention 0.0.14 | 3.65e-07 | 3.99e-05 | ✅ |
+| `performer` | performer-pytorch 1.1.4 | 6.71e-08 | 4.94e-05 | ✅ |
+| `performer_causal` | performer-pytorch 1.1.4 | 1.49e-07 | 1.04e-04 | ✅ |
+| `rela` | rela-transformer 0.0.7 | 2.38e-07 | 1.04e-04 | ✅ |
+| `rela_causal_mem_squared` | rela-transformer 0.0.7 | 4.77e-07 | 1.42e-04 | ✅ |
 | `mha` | x-transformers 2.32.5 | 7.45e-08 | 3.57e-05 | ✅ |
 | `mha_attn_sink` | x-transformers 2.32.5 | 8.94e-08 | 5.12e-05 | ✅ |
 | `mha_attn_sink_topk_talking` | x-transformers 2.32.5 | 2.38e-07 | 8.56e-05 | ✅ |
@@ -119,6 +139,8 @@ Tolerance is `1e-5 + 1e-4 · max|torch|`. Result: **37 / 37 cases pass**, worst 
 | `mha_causal_alibi_mqa` | x-transformers 2.32.5 | 9.87e-08 | 8.23e-05 | ✅ |
 | `mha_causal_rotary_gqa` | x-transformers 2.32.5 | 7.45e-08 | 9.63e-05 | ✅ |
 | `mha_cross` | x-transformers 2.32.5 | 7.45e-08 | 4.13e-05 | ✅ |
+| `mha_dynamic_bias` | x-transformers 2.32.5 | 8.94e-08 | 8.24e-05 | ✅ |
+| `mha_dynamic_bias_log_norm` | x-transformers 2.32.5 | 8.94e-08 | 3.35e-05 | ✅ |
 | `mha_full_rotary` | x-transformers 2.32.5 | 1.19e-07 | 1.17e-04 | ✅ |
 | `mha_gate_values` | x-transformers 2.32.5 | 5.96e-08 | 5.15e-05 | ✅ |
 | `mha_head_scale` | x-transformers 2.32.5 | 7.45e-08 | 1.07e-04 | ✅ |
@@ -127,15 +149,19 @@ Tolerance is `1e-5 + 1e-4 · max|torch|`. Result: **37 / 37 cases pass**, worst 
 | `mha_output_gate` | x-transformers 2.32.5 | 3.73e-08 | 2.68e-05 | ✅ |
 | `mha_pre_talking_heads_gqa` | x-transformers 2.32.5 | 1.49e-07 | 8.43e-05 | ✅ |
 | `mha_qk_norm` | x-transformers 2.32.5 | 2.38e-07 | 1.26e-04 | ✅ |
-| `mha_qk_norm_dim_scale` | x-transformers 2.32.5 | 1.19e-07 | 1.00e-04 | ✅ |
+| `mha_qk_norm_dim_scale` | x-transformers 2.32.5 | 5.96e-08 | 9.13e-05 | ✅ |
 | `mha_qk_norm_groups_scale` | x-transformers 2.32.5 | 2.09e-07 | 1.02e-04 | ✅ |
 | `mha_softclamp` | x-transformers 2.32.5 | 5.96e-08 | 9.61e-05 | ✅ |
 | `mha_sparse_topk` | x-transformers 2.32.5 | 1.49e-07 | 7.59e-05 | ✅ |
 | `mha_sparse_topk_causal` | x-transformers 2.32.5 | 1.79e-07 | 1.03e-04 | ✅ |
+| `mha_t5_bias` | x-transformers 2.32.5 | 1.64e-07 | 6.86e-05 | ✅ |
+| `mha_t5_bias_causal_mem` | x-transformers 2.32.5 | 1.49e-07 | 1.58e-04 | ✅ |
 | `mha_talking_heads` | x-transformers 2.32.5 | 1.49e-07 | 1.50e-04 | ✅ |
 | `mha_zero_kv` | x-transformers 2.32.5 | 1.19e-07 | 6.48e-05 | ✅ |
 
-`linear-attention-transformer` was an editable install of commit `24ecf20`. The causal Performer
+`linear-attention-transformer` was an editable install of commit `24ecf20`. The Fastformer rotary
+case wraps rotary-embedding-torch to drop the `cache_key` argument that fast-transformer-pytorch
+0.0.4 still passes (removed in rotary-embedding-torch 0.9). The causal Performer
 case runs with `Stabilizer::PerSequence` so it matches PyTorch exactly.
 
 **Property tests** ([tests/attention.rs](tests/attention.rs)):
@@ -145,7 +171,8 @@ case runs with `Stabilizer::PerSequence` so it matches PyTorch exactly.
 - linear attention matches its quadratic form (non-causal and causal);
 - FAVOR+ error goes down as more random features are added, and its features are orthogonal;
 - the Moore–Penrose iteration inverts a well-conditioned matrix;
-- every causal module passes a "changing future tokens doesn't change past outputs" check.
+- every causal module passes a "changing future tokens doesn't change past outputs" check;
+- for every module with masks, changing masked tokens doesn't change the outputs at kept positions.
 
 ## Adding a new attention type
 
