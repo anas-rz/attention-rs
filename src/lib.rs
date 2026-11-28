@@ -34,8 +34,11 @@
 //! | [`reformer::LshSelfAttention`] | Kitaev 2020 | `reformer-pytorch` |
 //! | [`nsa::SparseAttention`] | Yuan 2025 (DeepSeek NSA) | `native-sparse-attention-pytorch` |
 //! | [`block_recurrent::BlockRecurrentAttention`] | Hutchins 2022 | `block-recurrent-transformer-pytorch` |
+//! | [`alphafold::AxialAttention`], [`alphafold::TriangleMultiplicativeModule`] | Jumper 2021 (AlphaFold2) | `alphafold2-pytorch` |
+//! | [`ipa::InvariantPointAttention`] | Jumper 2021 (AlphaFold2) | `invariant-point-attention` |
 
 pub mod agent;
+pub mod alphafold;
 pub mod axial;
 pub mod bidirectional;
 pub mod block_recurrent;
@@ -43,6 +46,7 @@ pub mod fastformer;
 pub mod flash;
 pub mod h_transformer;
 pub mod infini;
+pub mod ipa;
 pub mod isab;
 pub mod linear;
 pub mod linformer;
@@ -77,6 +81,9 @@ pub trait SelfAttention {
 pub mod prelude {
     pub use crate::SelfAttention;
     pub use crate::agent::AgentSelfAttention;
+    pub use crate::alphafold::{
+        AxialAttention as AlphaFoldAxialAttention, TriangleMultiplicativeModule,
+    };
     pub use crate::axial::AxialAttention;
     pub use crate::bidirectional::BidirectionalCrossAttention;
     pub use crate::block_recurrent::{BlockRecurrentAttention, BlockRecurrentConfig};
@@ -84,6 +91,7 @@ pub mod prelude {
     pub use crate::flash::{Flash, FlashConfig, FlashNorm, Gau};
     pub use crate::h_transformer::HAttention1D;
     pub use crate::infini::{InfiniAttention, Memories};
+    pub use crate::ipa::{InvariantPointAttention, IpaConfig};
     pub use crate::isab::Isab;
     pub use crate::linear::LinearAttention;
     pub use crate::linformer::LinformerAttention;

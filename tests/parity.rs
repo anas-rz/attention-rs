@@ -153,7 +153,7 @@ fn apply_xt_options(mut cfg: AttentionConfig, fx: &Fixture) -> AttentionConfig {
 fn run(fx: &Fixture) -> Result<Vec<Tensor>> {
     match fx.cfg["module"].as_str().expect("module") {
         "isab" | "bidirectional" | "segformer" | "timesformer" | "agent" | "infini"
-        | "block_recurrent" => run_multi(fx),
+        | "block_recurrent" | "af2_axial" | "af2_triangle_mult" | "ipa" => run_multi(fx),
         _ => {
             let out = run_one(fx)?;
             // Residual modules are compared as `out - x` so the residual can't hide errors.
@@ -240,6 +240,42 @@ fn run_multi(fx: &Fixture) -> Result<Vec<Tensor>> {
             let mut outs = vec![out, mem.expect("at least one full block")];
             outs.extend(states);
             Ok(outs)
+        }
+        "af2_axial" => {
+            let attn = AlphaFoldAxialAttention::new(
+                dim,
+                heads,
+                fx.usize("dim_head"),
+                fx.bool("row_attn"),
+                fx.bool("accept_edges"),
+                fx.bool("global_query_attn"),
+                vb,
+            )?;
+            Ok(vec![attn.forward(x, fx.get("edges"), fx.get("mask"))?])
+        }
+        "af2_triangle_mult" => {
+            let outgoing = fx.cfg["mix"].as_str() == Some("outgoing");
+            let m = TriangleMultiplicativeModule::new(dim, fx.usize("hidden_dim"), outgoing, vb)?;
+            Ok(vec![m.forward(x, fx.get("mask"))?])
+        }
+        "ipa" => {
+            let mut cfg = IpaConfig::new(dim);
+            cfg.heads = heads;
+            cfg.scalar_key_dim = fx.usize("scalar_key_dim");
+            cfg.scalar_value_dim = fx.usize("scalar_value_dim");
+            cfg.point_key_dim = fx.usize("point_key_dim");
+            cfg.point_value_dim = fx.usize("point_value_dim");
+            cfg.pairwise_repr_dim = fx
+                .bool("pairwise")
+                .then(|| fx.opt_usize("pairwise_repr_dim").unwrap_or(dim));
+            let attn = InvariantPointAttention::new(cfg, vb)?;
+            Ok(vec![attn.forward(
+                x,
+                fx.get("pairwise"),
+                fx.get("rotations").expect("rotations"),
+                fx.get("translations").expect("translations"),
+                fx.get("mask"),
+            )?])
         }
         "segformer" => {
             let attn = EfficientSelfAttention::new(dim, heads, fx.usize("reduction_ratio"), vb)?;
@@ -691,6 +727,14 @@ parity_tests!(
     block_recurrent,
     block_recurrent_xpos_no_qk_norm,
     block_recurrent_plain_xl,
+    af2_triangle_attn_row,
+    af2_triangle_attn_col,
+    af2_msa_row_attn,
+    af2_msa_col_global_attn,
+    af2_triangle_mult_outgoing,
+    af2_triangle_mult_ingoing,
+    ipa,
+    ipa_no_pairwise,
 );
 
 /// Every fixture on disk must have a test, so new Python cases can't be silently skipped.

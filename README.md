@@ -56,6 +56,9 @@ optional `(batch, seq)` `u8` key mask (`1` = keep). Parameter names follow lucid
 | `reformer::LshSelfAttention` (multi-round LSH, memory kv, exact path for short inputs) | Kitaev '20 | `reformer-pytorch` | ✅* | ✅ |
 | `nsa::SparseAttention` (compressed + selected + sliding-window branches, GQA, diff top-k) | Yuan '25 | `native-sparse-attention-pytorch` | ✅ | — |
 | `block_recurrent::BlockRecurrentAttention` (XL memory + recurrent state vectors, xPos, shared kv head) | Hutchins '22 | `block-recurrent-transformer-pytorch` | ✅ | — |
+| `alphafold::AxialAttention` (gated row/column attention, edge bias = triangle attention, MSA global column attention) | Jumper '21 | `alphafold2` | — | ✅ |
+| `alphafold::TriangleMultiplicativeModule` (outgoing / ingoing triangle update) | Jumper '21 | `alphafold2` | — | ✅ |
+| `ipa::InvariantPointAttention` (scalar + point + pairwise logits over rigid frames) | Jumper '21 | `invariant-point-attention` | — | ✅ |
 
 \* Causal masking applies inside clusters/chunks, but which cluster or chunk a token lands in depends on
 the whole sequence, so these are not strictly causal (see "Content-based routing" below).
@@ -141,7 +144,7 @@ These match PyTorch exactly, including properties of the original designs worth 
 
 `cargo test` runs two suites.
 
-**Parity with PyTorch** ([tests/parity.rs](tests/parity.rs)): 108 fixtures generated from the
+**Parity with PyTorch** ([tests/parity.rs](tests/parity.rs)): 116 fixtures generated from the
 lucidrains packages. Each one loads the PyTorch weights into the Rust module, runs the same inputs,
 and requires `max |rust - torch| <= 1e-5 + 1e-4 * max |torch|`. The observed differences are about 1e-7
 relative to the output scale. The cases cover masks, causal mode, GQA/MQA, rotary, ALiBi, cross-attention, shared kv, landmark
@@ -168,8 +171,8 @@ To add a case, add it to `CASES` in [parity/generate.py](parity/generate.py) and
 ### Parity test log
 
 Last run: 2026-11-27, torch 2.14.0+cpu, f32 on CPU, batch 2, `dim = 32`, 4 heads × 8 dims (unless a case
-says otherwise). Tolerance is `1e-5 + 1e-4 · max|torch|`. Result: **108 / 108 cases pass**
-(128 outputs compared), worst difference 1.9e-05 (on block-recurrent states of magnitude ~23, i.e. ~1e-6
+says otherwise). Tolerance is `1e-5 + 1e-4 · max|torch|`. Result: **116 / 116 cases pass**
+(136 outputs compared), worst difference 1.9e-05 (on block-recurrent states of magnitude ~23, i.e. ~1e-6
 relative). GAU and FLASH cases compare `out − x`,
 because both layers add their input back.
 
@@ -186,6 +189,12 @@ because both layers add their input back.
 | `agent` (2nd output) | agent-attention-pytorch 0.1.7 | 2.38e-07 | 1.63e-04 | ✅ |
 | `agent_plain` | agent-attention-pytorch 0.1.7 | 5.22e-08 | 2.95e-05 | ✅ |
 | `agent_plain` (2nd output) | agent-attention-pytorch 0.1.7 | 8.94e-08 | 5.59e-05 | ✅ |
+| `af2_msa_col_global_attn` | alphafold2-pytorch 0.4.32 | 1.67e-06 | 5.49e-04 | ✅ |
+| `af2_msa_row_attn` | alphafold2-pytorch 0.4.32 | 3.10e-06 | 6.72e-04 | ✅ |
+| `af2_triangle_attn_col` | alphafold2-pytorch 0.4.32 | 3.81e-06 | 7.65e-04 | ✅ |
+| `af2_triangle_attn_row` | alphafold2-pytorch 0.4.32 | 2.38e-06 | 6.77e-04 | ✅ |
+| `af2_triangle_mult_ingoing` | alphafold2-pytorch 0.4.32 | 4.64e-07 | 1.68e-04 | ✅ |
+| `af2_triangle_mult_outgoing` | alphafold2-pytorch 0.4.32 | 4.77e-07 | 1.57e-04 | ✅ |
 | `axial_2d` | axial-attention 0.6.1 | 1.34e-07 | 9.57e-05 | ✅ |
 | `axial_2d_channels_first` | axial-attention 0.6.1 | 1.49e-07 | 9.80e-05 | ✅ |
 | `axial_3d_sequential` | axial-attention 0.6.1 | 2.98e-08 | 2.83e-05 | ✅ |
@@ -217,6 +226,8 @@ because both layers add their input back.
 | `infini_learned_update` | infini-transformer-pytorch 0.2.1 | 3.28e-07 | 1.03e-04 | ✅ |
 | `infini_learned_update` (2nd output) | infini-transformer-pytorch 0.2.1 | 9.83e-07 | 6.80e-04 | ✅ |
 | `infini_learned_update` (3rd output) | infini-transformer-pytorch 0.2.1 | 3.81e-06 | 2.87e-03 | ✅ |
+| `ipa` | invariant-point-attention 0.2.2 | 1.43e-06 | 3.40e-04 | ✅ |
+| `ipa_no_pairwise` | invariant-point-attention 0.2.2 | 1.43e-06 | 4.16e-04 | ✅ |
 | `isab` | isab-pytorch 0.3.0 | 2.98e-08 | 1.59e-05 | ✅ |
 | `isab` (2nd output) | isab-pytorch 0.3.0 | 1.04e-07 | 3.41e-05 | ✅ |
 | `isab_external_latents` | isab-pytorch 0.3.0 | 2.98e-08 | 1.70e-05 | ✅ |
@@ -304,7 +315,9 @@ because both layers add their input back.
 | `mha_talking_heads` | x-transformers 2.32.5 | 1.49e-07 | 1.50e-04 | ✅ |
 | `mha_zero_kv` | x-transformers 2.32.5 | 1.19e-07 | 6.48e-05 | ✅ |
 
-`linear-attention-transformer` was an editable install of commit `24ecf20`. The Fastformer and
+`linear-attention-transformer` was an editable install of commit `24ecf20`. The AlphaFold2 cases
+execute just the attention class definitions from `alphafold2_pytorch/alphafold2.py`, since importing
+the package needs sidechainnet and pytorch3d. The Fastformer and
 Long-Short cases wrap rotary-embedding-torch to drop the `cache_key` argument those packages still
 pass (removed in rotary-embedding-torch 0.9). The causal Performer
 case runs with `Stabilizer::PerSequence` so it matches PyTorch exactly.
@@ -321,6 +334,8 @@ case runs with `Stabilizer::PerSequence` so it matches PyTorch exactly.
   (Infini-attention also across segments, Perceiver AR with a fixed prefix);
 - Perceiver cross-attention (all four queries-as-kv / inverted combinations) and Perceiver AR
   ignore masked context / prefix tokens;
+- Invariant Point Attention is unchanged by a global rigid motion of all frames (and does change when
+  one frame moves);
 - Infini-attention and block-recurrent attention run in two calls, with their memory/state passed
   along, equal one call;
 - for every module with masks (including ISAB and bidirectional cross-attention), changing masked
@@ -338,5 +353,4 @@ Next batches from lucidrains:
   attention, sparse top-k, gated/residual attention, attention-on-attention
 - **Sparse:** BigBird / block-sparse
 - **Vision:** ViT, axial attention, halo attention, Cross-ViT
-- **Others:** Memorizing Transformers (kNN memory), AlphaFold2 attention, Flash-style kernels on
-  CUDA/Metal
+- **Others:** Memorizing Transformers (kNN memory), Flash-style kernels on CUDA/Metal

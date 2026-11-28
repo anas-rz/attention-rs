@@ -183,8 +183,8 @@ drives `x_transformers.Attention`. The flag names are x-transformers' constructo
 
 | | Name | Repo | What it is | Effort |
 |---|---|---|---|---|
-| | Invariant Point Attention | `invariant-point-attention` | AlphaFold2 structure-module attention over frames | 🔴 |
-| | AlphaFold2 axial / triangle attention | `alphafold2` | Row/column attention with pair bias, triangle attention | 🔴 |
+| ✅ | Invariant Point Attention | `invariant-point-attention` | AlphaFold2 structure-module attention over frames | 🔴 |
+| ✅ | AlphaFold2 axial / triangle attention | `alphafold2` | Row/column attention with pair bias, triangle attention | 🔴 |
 | | SE(3)-Transformer | `se3-transformer-pytorch` | Equivariant attention with spherical harmonics | 🔴 |
 | | Equiformer | `equiformer-pytorch` | SE(3)/E(3)-equivariant attention | 🔴 |
 | | E(n)-Transformer | `En-transformer` | Attention inside an E(n)-equivariant GNN | 🟡 |
@@ -220,6 +220,6 @@ drives `x_transformers.Attention`. The flag names are x-transformers' constructo
 3. **Medium efficient types:** FLASH/GAU, Long-Short, H-Transformer-1D, Agent, Taylor linear,
    Infini-attention, Perceiver / Perceiver AR, multi-latent attention. (Done.)
 4. **Large ones:** Reformer, Routing, Sinkhorn, Native Sparse Attention (done), Memorizing Transformers,
-   Block-Recurrent (done), IPA / AlphaFold2 attention.
+   Block-Recurrent, IPA / AlphaFold2 attention (done).
 
 For each one, follow [WORKFLOW.md](WORKFLOW.md).

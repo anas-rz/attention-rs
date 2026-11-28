@@ -835,3 +835,63 @@ fn block_recurrent_state_carries_across_calls() -> Result<()> {
     assert!(max_abs_diff(&rest, &cold)? > 1e-3);
     Ok(())
 }
+
+/// A random rotation matrix (Gram-Schmidt on random vectors), `(3, 3)` with det +1.
+fn random_rotation(rng: &mut Rng) -> Result<Vec<f32>> {
+    let v: Vec<f32> = rng.normal_tensor(1, 6, &DEV)?.flatten_all()?.to_vec1()?;
+    let norm = |a: [f32; 3]| {
+        let l = (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt();
+        [a[0] / l, a[1] / l, a[2] / l]
+    };
+    let a = norm([v[0], v[1], v[2]]);
+    let d = a[0] * v[3] + a[1] * v[4] + a[2] * v[5];
+    let b = norm([v[3] - d * a[0], v[4] - d * a[1], v[5] - d * a[2]]);
+    let c = [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ];
+    Ok([a, b, c].concat())
+}
+
+/// IPA is invariant to a global rigid motion of all frames: `R_i -> R_i G`, `t_i -> t_i G + g`.
+#[test]
+fn ipa_is_invariant_to_global_rigid_motions() -> Result<()> {
+    let (b, n, dim) = (2, 7, 32);
+    let mut cfg = IpaConfig::new(dim);
+    cfg.heads = 4;
+    let attn = InvariantPointAttention::new(cfg, vb().1)?;
+    let mut rng = Rng::new(41);
+    let single = randn(&mut rng, &[b, n, dim])?;
+    let pair = randn(&mut rng, &[b, n, n, dim])?;
+    let mut rots = Vec::new();
+    for _ in 0..b * n {
+        rots.extend(random_rotation(&mut rng)?);
+    }
+    let rots = Tensor::from_vec(rots, (b, n, 3, 3), &DEV)?;
+    let trans = (randn(&mut rng, &[b, n, 3])? * 3.0)?;
+    let mask = padding_mask(b, n, 5)?;
+    let out = attn.forward(&single, Some(&pair), &rots, &trans, Some(&mask))?;
+
+    let g = Tensor::from_vec(random_rotation(&mut rng)?, (3, 3), &DEV)?;
+    let shift = Tensor::new(&[[[5f32, -2.0, 7.0]]], &DEV)?;
+    let rots2 = rots.broadcast_matmul(&g)?;
+    let trans2 = trans.broadcast_matmul(&g)?.broadcast_add(&shift)?;
+    let out2 = attn.forward(&single, Some(&pair), &rots2, &trans2, Some(&mask))?;
+    let diff = max_abs_diff(&out, &out2)?;
+    assert!(
+        diff < 1e-3,
+        "IPA changed under a global rigid motion by {diff}"
+    );
+    // ...but not to moving one residue's frame.
+    let one = Tensor::cat(
+        &[
+            &trans.narrow(1, 0, 1)?.affine(1.0, 4.0)?,
+            &trans.narrow(1, 1, n - 1)?,
+        ],
+        1,
+    )?;
+    let out3 = attn.forward(&single, Some(&pair), &rots, &one, Some(&mask))?;
+    assert!(max_abs_diff(&out, &out3)? > 1e-3);
+    Ok(())
+}

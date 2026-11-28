@@ -544,6 +544,103 @@ def block_recurrent(cfg):
     return m, fwd
 
 
+def alphafold2_classes():
+    """The attention classes from alphafold2-pytorch, without its heavy imports (sidechainnet,
+    pytorch3d): execute just their definitions."""
+    import importlib.util
+
+    import einops
+    from einops.layers.torch import Rearrange
+
+    path = Path(importlib.util.find_spec("invariant_point_attention").origin).parents[1] / "alphafold2_pytorch" / "alphafold2.py"
+    src = path.read_text()
+    start, end = src.index("class Attention(nn.Module):"), src.index("# evoformer blocks")
+
+    def init_zero_(layer):
+        torch.nn.init.constant_(layer.weight, 0.0)
+        if layer.bias is not None:
+            torch.nn.init.constant_(layer.bias, 0.0)
+
+    ns = dict(
+        torch=torch, nn=torch.nn, einsum=torch.einsum, F=torch.nn.functional, rearrange=einops.rearrange,
+        repeat=einops.repeat, Rearrange=Rearrange, exists=lambda v: v is not None,
+        default=lambda v, d: v if v is not None else (d() if callable(d) else d), init_zero_=init_zero_,
+    )
+    exec(src[start:end], ns)
+    return ns
+
+
+def random_mask(*shape, keep=0.8):
+    m = torch.rand(*shape) < keep
+    m.view(shape[0], -1)[:, 0] = True  # never mask everything
+    return m
+
+
+def af2_axial(cfg):
+    af = alphafold2_classes()
+    m = af["AxialAttention"](
+        dim=cfg["dim"], heads=cfg["heads"], dim_head=cfg["dim_head"], row_attn=cfg["row_attn"],
+        col_attn=not cfg["row_attn"], accept_edges=cfg["accept_edges"], global_query_attn=cfg["global_query_attn"],
+    )
+    perturb_extras(m)  # the gates start at weight 0 / bias 1 and the output projection at zero
+
+    def fwd(m, x, *_):
+        b, h, w, d = x.shape
+        n = w if cfg["row_attn"] else h
+        edges = torch.randn(b, n, n, d) if cfg["accept_edges"] else None
+        mask = random_mask(b, h, w) if cfg["mask"] else None
+        out = m(x, edges=edges, mask=mask)
+        inputs = {}
+        if edges is not None:
+            inputs["edges"] = edges
+        if mask is not None:
+            inputs["mask"] = mask.to(torch.uint8)
+        return {"outputs": (out,), "inputs": inputs}
+
+    return m, fwd
+
+
+def af2_triangle_mult(cfg):
+    af = alphafold2_classes()
+    m = af["TriangleMultiplicativeModule"](dim=cfg["dim"], hidden_dim=cfg["hidden_dim"], mix=cfg["mix"])
+    perturb_extras(m)  # gates start at weight 0 / bias 1
+
+    def fwd(m, x, *_):
+        mask = random_mask(*x.shape[:3]) if cfg["mask"] else None
+        out = m(x, mask=mask)
+        return {"outputs": (out,), "inputs": {"mask": mask.to(torch.uint8)} if mask is not None else {}}
+
+    return m, fwd
+
+
+def ipa(cfg):
+    from invariant_point_attention import InvariantPointAttention
+
+    m = InvariantPointAttention(
+        dim=cfg["dim"], heads=cfg["heads"], scalar_key_dim=cfg["scalar_key_dim"],
+        scalar_value_dim=cfg["scalar_value_dim"], point_key_dim=cfg["point_key_dim"],
+        point_value_dim=cfg["point_value_dim"], pairwise_repr_dim=cfg.get("pairwise_repr_dim"),
+        require_pairwise_repr=cfg["pairwise"],
+    )
+    perturb_extras(m)  # point weights start at softplus^-1(1)
+
+    def fwd(m, x, mask, *_):
+        b, n, _ = x.shape
+        # Random rigid frames: orthonormal rotations (det +1) and translations.
+        q, r = torch.linalg.qr(torch.randn(b, n, 3, 3))
+        q = q * torch.sign(torch.diagonal(r, dim1=-2, dim2=-1)).unsqueeze(-2)
+        q[torch.det(q) < 0] *= -1
+        trans = torch.randn(b, n, 3) * 3
+        pair = torch.randn(b, n, n, cfg.get("pairwise_repr_dim") or cfg["dim"]) if cfg["pairwise"] else None
+        out = m(x, pair, rotations=q, translations=trans, mask=mask)
+        inputs = {"rotations": q.contiguous(), "translations": trans}
+        if pair is not None:
+            inputs["pairwise"] = pair
+        return {"outputs": (out,), "inputs": inputs}
+
+    return m, fwd
+
+
 BUILDERS = {
     "mha": x_transformers_attention,
     "memory_efficient": memory_efficient,
@@ -574,6 +671,9 @@ BUILDERS = {
     "reformer": reformer,
     "nsa": nsa,
     "block_recurrent": block_recurrent,
+    "af2_axial": af2_axial,
+    "af2_triangle_mult": af2_triangle_mult,
+    "ipa": ipa,
 }
 
 # ---------------------------------------------------------------------------- cases
@@ -729,6 +829,17 @@ CASES = {
     "block_recurrent": dict(module="block_recurrent", n=20, masked_tail=0, block_width=8, num_state_vectors=4, qk_rmsnorm=True, xpos_scale_base=512, **H),
     "block_recurrent_xpos_no_qk_norm": dict(module="block_recurrent", n=16, masked_tail=0, block_width=4, num_state_vectors=3, qk_rmsnorm=False, xpos_scale_base=8, **H),
     "block_recurrent_plain_xl": dict(module="block_recurrent", n=24, masked_tail=0, block_width=8, num_state_vectors=0, qk_rmsnorm=False, xpos_scale_base=16, **H),
+    # alphafold2-pytorch AxialAttention (triangle / MSA attention) and TriangleMultiplicativeModule;
+    # `shape` = (b, h, w, dim), edges and masks are generated inputs
+    "af2_triangle_attn_row": dict(module="af2_axial", shape=[2, 6, 6, DIM], masked_tail=0, row_attn=True, accept_edges=True, global_query_attn=False, mask=True, **H),
+    "af2_triangle_attn_col": dict(module="af2_axial", shape=[2, 6, 6, DIM], masked_tail=0, row_attn=False, accept_edges=True, global_query_attn=False, mask=True, **H),
+    "af2_msa_row_attn": dict(module="af2_axial", shape=[2, 3, 7, DIM], masked_tail=0, row_attn=True, accept_edges=True, global_query_attn=False, mask=False, **H),
+    "af2_msa_col_global_attn": dict(module="af2_axial", shape=[2, 5, 4, DIM], masked_tail=0, row_attn=False, accept_edges=False, global_query_attn=True, mask=True, **H),
+    "af2_triangle_mult_outgoing": dict(module="af2_triangle_mult", shape=[2, 6, 6, DIM], masked_tail=0, hidden_dim=24, mix="outgoing", mask=True, dim=DIM, heads=1),
+    "af2_triangle_mult_ingoing": dict(module="af2_triangle_mult", shape=[2, 6, 6, DIM], masked_tail=0, hidden_dim=DIM, mix="ingoing", mask=False, dim=DIM, heads=1),
+    # invariant-point-attention (random rigid frames are generated inputs)
+    "ipa": dict(module="ipa", n=10, masked_tail=3, pairwise=True, pairwise_repr_dim=12, scalar_key_dim=8, scalar_value_dim=8, point_key_dim=4, point_value_dim=3, dim=DIM, heads=4),
+    "ipa_no_pairwise": dict(module="ipa", n=10, masked_tail=0, pairwise=False, scalar_key_dim=16, scalar_value_dim=16, point_key_dim=4, point_value_dim=4, dim=DIM, heads=2),
 }
 
 

@@ -31,6 +31,9 @@ routing-transformer==1.6.1
 reformer-pytorch==1.4.4
 native-sparse-attention-pytorch==0.2.3
 block-recurrent-transformer-pytorch==0.4.4
+# only alphafold2.py's source is used (the package import needs sidechainnet / pytorch3d)
+alphafold2-pytorch==0.4.32
+invariant-point-attention==0.2.2
 # imported by the packages above
 einx==0.4.3
 beartype==0.23.1
