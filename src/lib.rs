@@ -32,6 +32,7 @@
 //! | [`sinkhorn::SinkhornSelfAttention`] | Tay 2020 | `sinkhorn-transformer` |
 //! | [`routing::RoutingAttention`] | Roy 2020 | `routing-transformer` |
 //! | [`reformer::LshSelfAttention`] | Kitaev 2020 | `reformer-pytorch` |
+//! | [`nsa::SparseAttention`] | Yuan 2025 (DeepSeek NSA) | `native-sparse-attention-pytorch` |
 
 pub mod agent;
 pub mod axial;
@@ -48,6 +49,7 @@ pub mod long_short;
 pub mod memory_compressed;
 pub mod memory_efficient;
 pub mod mha;
+pub mod nsa;
 pub mod nystrom;
 pub mod perceiver;
 pub mod perceiver_ar;
@@ -87,6 +89,7 @@ pub mod prelude {
     pub use crate::memory_compressed::MemoryCompressedAttention;
     pub use crate::memory_efficient::MemoryEfficientAttention;
     pub use crate::mha::{Attention, AttentionConfig};
+    pub use crate::nsa::{NsaConfig, SparseAttention};
     pub use crate::nystrom::NystromAttention;
     pub use crate::perceiver::PerceiverAttention;
     pub use crate::perceiver_ar::CausalPrefixAttention;

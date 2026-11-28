@@ -54,6 +54,7 @@ optional `(batch, seq)` `u8` key mask (`1` = keep). Parameter names follow lucid
 | `sinkhorn::SinkhornSelfAttention` (learned bucket sorting, sortcut, local heads; differentiable top-k mode) | Tay '20 | `sinkhorn-transformer` | ✅ | ✅ |
 | `routing::RoutingAttention` (k-means routed clusters, shared-QK, local heads) | Roy '20 | `routing-transformer` | ✅* | ✅ |
 | `reformer::LshSelfAttention` (multi-round LSH, memory kv, exact path for short inputs) | Kitaev '20 | `reformer-pytorch` | ✅* | ✅ |
+| `nsa::SparseAttention` (compressed + selected + sliding-window branches, GQA, diff top-k) | Yuan '25 | `native-sparse-attention-pytorch` | ✅ | — |
 
 \* Causal masking applies inside clusters/chunks, but which cluster or chunk a token lands in depends on
 the whole sequence, so these are not strictly causal (see "Content-based routing" below).
@@ -71,6 +72,9 @@ Conv2d-shaped `res_conv.weight`).
   half-split layout, with positions counted inside each look-around window.
 - **Self-attention masks in `mha::Attention`** also zero the outputs at masked query positions,
   and queries whose keys are all masked output zeros.
+- **Native Sparse Attention** groups query heads per kv head as `(kv_head, group)`, unlike
+  x-transformers' `(group, kv_head)`; the strategy gate's biases start at zero on a fresh `VarMap`
+  (PyTorch: `[-2, -2, 2]` per head).
 - **Talking-heads weights** are stored as `attend.*_softmax_talking_heads.weight` `(h, h, 1, 1)`.
   x-transformers initialises them to the identity; candle has no `dirac_` init, so a fresh `VarMap`
   gives zeros. Set them to the identity yourself when training from scratch.
@@ -133,7 +137,7 @@ These match PyTorch exactly, including properties of the original designs worth 
 
 `cargo test` runs two suites.
 
-**Parity with PyTorch** ([tests/parity.rs](tests/parity.rs)): 100 fixtures generated from the
+**Parity with PyTorch** ([tests/parity.rs](tests/parity.rs)): 105 fixtures generated from the
 lucidrains packages. Each one loads the PyTorch weights into the Rust module, runs the same inputs,
 and requires `max |rust - torch| <= 1e-5 + 1e-4 * max |torch|`. The observed differences are 1e-7 or
 less. The cases cover masks, causal mode, GQA/MQA, rotary, ALiBi, cross-attention, shared kv, landmark
@@ -160,8 +164,8 @@ To add a case, add it to `CASES` in [parity/generate.py](parity/generate.py) and
 ### Parity test log
 
 Last run: 2026-11-27, torch 2.14.0+cpu, f32 on CPU, batch 2, `dim = 32`, 4 heads × 8 dims (unless a case
-says otherwise). Tolerance is `1e-5 + 1e-4 · max|torch|`. Result: **100 / 100 cases pass**
-(115 outputs compared), worst difference 3.8e-06. GAU and FLASH cases compare `out − x`,
+says otherwise). Tolerance is `1e-5 + 1e-4 · max|torch|`. Result: **105 / 105 cases pass**
+(120 outputs compared), worst difference 3.8e-06. GAU and FLASH cases compare `out − x`,
 because both layers add their input back.
 
 | Case | Reference | max \|rust − torch\| | Tolerance | Result |
@@ -221,6 +225,11 @@ because both layers add their input back.
 | `memory_compressed_causal` | memory-compressed-attention 0.0.7 | 2.38e-07 | 9.46e-05 | ✅ |
 | `memory_efficient` | memory-efficient-attention-pytorch 0.1.6 | 5.96e-08 | 3.54e-05 | ✅ |
 | `memory_efficient_causal` | memory-efficient-attention-pytorch 0.1.6 | 8.94e-08 | 9.34e-05 | ✅ |
+| `nsa` | native-sparse-attention-pytorch 0.2.3 | 1.79e-07 | 7.25e-05 | ✅ |
+| `nsa_causal_gqa_overlap_diff_topk` | native-sparse-attention-pytorch 0.2.3 | 2.09e-07 | 9.23e-05 | ✅ |
+| `nsa_causal_no_selection` | native-sparse-attention-pytorch 0.2.3 | 2.98e-07 | 1.44e-04 | ✅ |
+| `nsa_causal_per_head_padded` | native-sparse-attention-pytorch 0.2.3 | 1.79e-07 | 7.77e-05 | ✅ |
+| `nsa_per_head_padded` | native-sparse-attention-pytorch 0.2.3 | 1.19e-07 | 5.43e-05 | ✅ |
 | `nystrom` | nystrom-attention 0.0.14 | 1.79e-07 | 9.00e-05 | ✅ |
 | `nystrom_mask` | nystrom-attention 0.0.14 | 1.49e-07 | 7.11e-05 | ✅ |
 | `nystrom_no_residual` | nystrom-attention 0.0.14 | 3.65e-07 | 3.99e-05 | ✅ |
@@ -294,7 +303,8 @@ case runs with `Stabilizer::PerSequence` so it matches PyTorch exactly.
 - linear attention matches its quadratic form (non-causal and causal);
 - FAVOR+ error goes down as more random features are added, and its features are orthogonal;
 - the Moore–Penrose iteration inverts a well-conditioned matrix;
-- every causal module passes a "changing future tokens doesn't change past outputs" check
+- every causal module passes a "changing future tokens doesn't change past outputs" check, split at
+  several points including ones inside blocks
   (Infini-attention also across segments, Perceiver AR with a fixed prefix);
 - Perceiver cross-attention (all four queries-as-kv / inverted combinations) and Perceiver AR
   ignore masked context / prefix tokens;
@@ -314,5 +324,5 @@ Next batches from lucidrains:
   attention, sparse top-k, gated/residual attention, attention-on-attention
 - **Sparse:** BigBird / block-sparse
 - **Vision:** ViT, axial attention, halo attention, Cross-ViT
-- **Others:** Native Sparse Attention, Memorizing Transformers (kNN memory), Block-Recurrent
+- **Others:** Memorizing Transformers (kNN memory), Block-Recurrent
   Transformer, Flash-style kernels on CUDA/Metal

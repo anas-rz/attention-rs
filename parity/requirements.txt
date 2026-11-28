@@ -29,7 +29,9 @@ perceiver-ar-pytorch==0.0.10
 sinkhorn-transformer==0.11.4
 routing-transformer==1.6.1
 reformer-pytorch==1.4.4
+native-sparse-attention-pytorch==0.2.3
 # imported by the packages above
+einx==0.4.3
 axial_positional_embedding==0.3.12
 product_key_memory==0.3.0
 mixture-of-experts==0.2.3

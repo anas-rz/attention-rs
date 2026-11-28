@@ -36,7 +36,8 @@ fn padding_mask(b: usize, n: usize, keep: usize) -> Result<Tensor> {
     Tensor::from_vec(data, (b, n), &DEV)
 }
 
-/// Changing tokens at positions >= `t` must not change outputs at positions < `t`.
+/// Changing tokens at positions >= `t` must not change outputs at positions < `t`. Several split
+/// points are tried, including ones off block boundaries, so leaks within a block are caught too.
 fn assert_causal(
     f: impl Fn(&Tensor) -> Result<Tensor>,
     b: usize,
@@ -45,19 +46,21 @@ fn assert_causal(
 ) -> Result<()> {
     let mut rng = Rng::new(7);
     let x = randn(&mut rng, &[b, n, dim])?;
-    let t = n / 2;
-    let tail = randn(&mut rng, &[b, n - t, dim])?;
-    let x2 = Tensor::cat(&[&x.narrow(1, 0, t)?, &tail], 1)?;
-    let (y1, y2) = (f(&x)?, f(&x2)?);
-    let diff = max_abs_diff(&y1.narrow(1, 0, t)?, &y2.narrow(1, 0, t)?)?;
-    if diff >= 1e-4 {
-        candle_core::bail!("future leaked into past: {diff}");
+    let y1 = f(&x)?;
+    for t in [n / 2, n / 2 + 1, n / 2 + 3] {
+        let tail = randn(&mut rng, &[b, n - t, dim])?;
+        let x2 = Tensor::cat(&[&x.narrow(1, 0, t)?, &tail], 1)?;
+        let y2 = f(&x2)?;
+        let diff = max_abs_diff(&y1.narrow(1, 0, t)?, &y2.narrow(1, 0, t)?)?;
+        if diff >= 1e-4 {
+            candle_core::bail!("future leaked into past (split at {t}): {diff}");
+        }
+        let tail_diff = max_abs_diff(&y1.narrow(1, t, n - t)?, &y2.narrow(1, t, n - t)?)?;
+        assert!(
+            tail_diff > 1e-4,
+            "test is vacuous: output did not depend on the input"
+        );
     }
-    let tail_diff = max_abs_diff(&y1.narrow(1, t, n - t)?, &y2.narrow(1, t, n - t)?)?;
-    assert!(
-        tail_diff > 1e-4,
-        "test is vacuous: output did not depend on the input"
-    );
     Ok(())
 }
 
@@ -344,6 +347,31 @@ fn causal_modules_do_not_leak_future() -> Result<()> {
                         cfg.causal = true;
                         cfg.use_full_attn = true;
                         cfg.num_mem_kv = 2;
+                        cfg
+                    },
+                    mk(),
+                )?),
+            ),
+            (
+                "nsa (gqa, overlapping compression, diff top-k)",
+                Box::new(SparseAttention::new(
+                    {
+                        let mut cfg = NsaConfig::new(dim, 8, 4, 8, 8, 4, 8, 2);
+                        cfg.causal = true;
+                        cfg.kv_heads = Some(2);
+                        cfg.use_diff_topk = true;
+                        cfg
+                    },
+                    mk(),
+                )?),
+            ),
+            (
+                "nsa (per-head selection)",
+                Box::new(SparseAttention::new(
+                    {
+                        let mut cfg = NsaConfig::new(dim, 8, 4, 8, 4, 4, 4, 3);
+                        cfg.causal = true;
+                        cfg.query_heads_share_selected_kv = false;
                         cfg
                     },
                     mk(),

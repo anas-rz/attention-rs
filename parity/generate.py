@@ -487,6 +487,28 @@ def reformer(cfg):
     return m, fwd
 
 
+def nsa(cfg):
+    from native_sparse_attention_pytorch import SparseAttention
+
+    stdout, sys.stdout = sys.stdout, open(os.devnull, "w")  # silences the num_selected_blocks = 0 notice
+    try:
+        m = SparseAttention(
+            cfg["dim"], cfg["dim_head"], cfg["heads"], sliding_window_size=cfg["sliding_window_size"],
+            compress_block_size=cfg["compress_block_size"],
+            compress_block_sliding_stride=cfg["compress_block_sliding_stride"],
+            selection_block_size=cfg["selection_block_size"], num_selected_blocks=cfg["num_selected_blocks"],
+            kv_heads=cfg.get("kv_heads"), num_compressed_mem_kv=cfg.get("num_compressed_mem_kv", 1),
+            causal=cfg["causal"], use_diff_topk=cfg.get("use_diff_topk", False),
+            query_heads_share_selected_kv=cfg.get("share_selected_kv", True),
+        )
+    finally:
+        sys.stdout.close()
+        sys.stdout = stdout
+    # Memory kv and intra-block positions start at zero, the strategy gate at constant biases.
+    perturb_extras(m, std=0.5, only=("compress_mem_kv", "intrablock_positions", "to_strategy_combine", "norm"))
+    return m, lambda m, x, *_: m(x)
+
+
 BUILDERS = {
     "mha": x_transformers_attention,
     "memory_efficient": memory_efficient,
@@ -515,6 +537,7 @@ BUILDERS = {
     "sinkhorn": sinkhorn,
     "routing": routing,
     "reformer": reformer,
+    "nsa": nsa,
 }
 
 # ---------------------------------------------------------------------------- cases
@@ -659,6 +682,12 @@ CASES = {
     "reformer_mem_one_value_no_cross": dict(module="reformer", n=28, masked_tail=4, causal=False, bucket_size=4, n_hashes=2, rotations_per_head=False, attend_across_buckets=False, num_mem_kv=4, one_value_head=True, use_full_attn=False, rotary=False, **H),
     "reformer_causal_mem": dict(module="reformer", n=30, masked_tail=0, causal=True, bucket_size=4, n_hashes=2, rotations_per_head=False, attend_across_buckets=True, num_mem_kv=2, one_value_head=False, use_full_attn=False, rotary=True, **H),
     "reformer_full_attn": dict(module="reformer", n=12, masked_tail=3, causal=True, bucket_size=4, n_hashes=2, rotations_per_head=False, attend_across_buckets=True, num_mem_kv=2, one_value_head=False, use_full_attn=True, rotary=False, **H),
+    # native-sparse-attention-pytorch SparseAttention (pure-PyTorch path)
+    "nsa": dict(module="nsa", n=32, masked_tail=0, causal=False, sliding_window_size=8, compress_block_size=4, compress_block_sliding_stride=4, selection_block_size=4, num_selected_blocks=2, **H),
+    "nsa_causal_gqa_overlap_diff_topk": dict(module="nsa", n=32, masked_tail=0, causal=True, kv_heads=2, sliding_window_size=8, compress_block_size=8, compress_block_sliding_stride=4, selection_block_size=8, num_selected_blocks=2, use_diff_topk=True, num_compressed_mem_kv=2, **H),
+    "nsa_per_head_padded": dict(module="nsa", n=30, masked_tail=0, causal=False, kv_heads=2, sliding_window_size=10, compress_block_size=4, compress_block_sliding_stride=2, selection_block_size=8, num_selected_blocks=3, share_selected_kv=False, **H),
+    "nsa_causal_per_head_padded": dict(module="nsa", n=30, masked_tail=0, causal=True, kv_heads=2, sliding_window_size=10, compress_block_size=4, compress_block_sliding_stride=4, selection_block_size=8, num_selected_blocks=2, share_selected_kv=False, **H),
+    "nsa_causal_no_selection": dict(module="nsa", n=24, masked_tail=0, causal=True, sliding_window_size=8, compress_block_size=4, compress_block_sliding_stride=4, selection_block_size=8, num_selected_blocks=0, **H),
 }
 
 

@@ -466,6 +466,28 @@ fn run_one(fx: &Fixture) -> Result<Tensor> {
             let attn = LshSelfAttention::new(cfg, vb)?;
             return attn.forward_with_rotations(x, mask, fx.get("rotations"));
         }
+        "nsa" => {
+            let mut cfg = NsaConfig::new(
+                dim,
+                dim_head,
+                heads,
+                fx.usize("sliding_window_size"),
+                fx.usize("compress_block_size"),
+                fx.usize("compress_block_sliding_stride"),
+                fx.usize("selection_block_size"),
+                fx.usize("num_selected_blocks"),
+            );
+            cfg.kv_heads = fx.opt_usize("kv_heads");
+            cfg.num_compressed_mem_kv = fx.opt_usize("num_compressed_mem_kv").unwrap_or(1);
+            cfg.causal = causal;
+            cfg.use_diff_topk = fx.bool("use_diff_topk");
+            cfg.query_heads_share_selected_kv = fx
+                .cfg
+                .get("share_selected_kv")
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
+            Box::new(SparseAttention::new(cfg, vb)?)
+        }
         "perceiver" => {
             let attn = PerceiverAttention::new(
                 dim,
@@ -646,6 +668,11 @@ parity_tests!(
     reformer_mem_one_value_no_cross,
     reformer_causal_mem,
     reformer_full_attn,
+    nsa,
+    nsa_causal_gqa_overlap_diff_topk,
+    nsa_per_head_padded,
+    nsa_causal_per_head_padded,
+    nsa_causal_no_selection,
 );
 
 /// Every fixture on disk must have a test, so new Python cases can't be silently skipped.
