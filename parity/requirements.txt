@@ -18,3 +18,8 @@ isab-pytorch==0.3.0
 bidirectional-cross-attention==0.1.0
 segformer-pytorch==0.0.6
 timesformer-pytorch==0.4.1
+FLASH-pytorch==0.1.9
+long-short-transformer==0.0.5
+h-transformer-1d==0.1.9
+agent-attention-pytorch==0.1.7
+taylor-series-linear-attention==0.2.0

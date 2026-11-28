@@ -299,6 +299,28 @@ fn causal_modules_do_not_leak_future() -> Result<()> {
                 "rela",
                 Box::new(ReLA::new(dim, 4, 8, true, 2, false, mk())?),
             ),
+            (
+                "gau",
+                Box::new(Gau::new(
+                    dim,
+                    16,
+                    2.0,
+                    false,
+                    true,
+                    false,
+                    FlashNorm::LayerNorm,
+                    mk(),
+                )?),
+            ),
+            ("flash", Box::new(Flash::new(causal_flash(dim), mk())?)),
+            (
+                "long_short",
+                Box::new(LongShortAttention::new(dim, 4, 8, true, 8, 4, 1, mk())?),
+            ),
+            (
+                "taylor",
+                Box::new(TaylorSeriesLinearAttn::new(causal_taylor(dim), mk())?),
+            ),
         ]
     };
     for (name, m) in cases {
@@ -449,6 +471,42 @@ fn masked_tokens_do_not_affect_kept_positions() -> Result<()> {
             "rela",
             Box::new(ReLA::new(dim, 4, 8, false, 2, false, mk())?),
         ),
+        (
+            "gau",
+            Box::new(Gau::new(
+                dim,
+                16,
+                2.0,
+                true,
+                false,
+                false,
+                FlashNorm::LayerNorm,
+                mk(),
+            )?),
+        ),
+        (
+            "flash",
+            Box::new(Flash::new(FlashConfig::new(dim, 8, 16), mk())?),
+        ),
+        (
+            "long_short",
+            Box::new(LongShortAttention::new(dim, 4, 8, false, 8, 4, 2, mk())?),
+        ),
+        (
+            "h_transformer",
+            Box::new(HAttention1D::new(dim, 4, 8, 4, true, mk())?),
+        ),
+        (
+            "agent",
+            Box::new(AgentSelfAttention::new(dim, 5, 4, 8, true, true, mk())?),
+        ),
+        (
+            "taylor",
+            Box::new(TaylorSeriesLinearAttn::new(
+                TaylorConfig::new(dim, 4, 4),
+                mk(),
+            )?),
+        ),
     ];
     for (name, m) in cases {
         let y1 = m.forward(&x, Some(&mask))?.narrow(1, 0, keep)?;
@@ -541,5 +599,42 @@ fn segformer_and_timesformer_shapes() -> Result<()> {
         ts.forward(&video, 5, DividedAxis::Time).is_err(),
         "bad frame count must error"
     );
+    Ok(())
+}
+
+fn causal_flash(dim: usize) -> FlashConfig {
+    let mut cfg = FlashConfig::new(dim, 8, 16);
+    cfg.causal = true;
+    cfg.rotary_dim = Some(16);
+    cfg.shift_tokens = true;
+    cfg
+}
+
+fn causal_taylor(dim: usize) -> TaylorConfig {
+    let mut cfg = TaylorConfig::new(dim, 4, 4);
+    cfg.causal = true;
+    cfg.rotary_emb = true;
+    cfg
+}
+
+/// Causal Taylor attention (not covered by parity: PyTorch needs a CUDA kernel) must equal the
+/// non-causal module, with the same weights, run on each prefix.
+#[test]
+fn causal_taylor_matches_noncausal_on_prefixes() -> Result<()> {
+    let (b, n, dim) = (2, 12, 32);
+    let (_vm, vb) = vb();
+    let causal = TaylorSeriesLinearAttn::new(causal_taylor(dim), vb.clone())?;
+    let mut nc_cfg = causal_taylor(dim);
+    nc_cfg.causal = false;
+    let noncausal = TaylorSeriesLinearAttn::new(nc_cfg, vb)?; // same VarMap => same weights
+    let x = randn(&mut Rng::new(31), &[b, n, dim])?;
+    let full = causal.forward(&x, None)?;
+    for t in [0, 4, n - 1] {
+        let prefix = noncausal
+            .forward(&x.narrow(1, 0, t + 1)?, None)?
+            .narrow(1, t, 1)?;
+        let diff = max_abs_diff(&full.narrow(1, t, 1)?, &prefix)?;
+        assert!(diff < 1e-5, "position {t}: {diff}");
+    }
     Ok(())
 }

@@ -143,8 +143,17 @@ fn apply_xt_options(mut cfg: AttentionConfig, fx: &Fixture) -> AttentionConfig {
 /// return a second tensor, compared against the fixture's `output2`.
 fn run(fx: &Fixture) -> Result<Vec<Tensor>> {
     match fx.cfg["module"].as_str().expect("module") {
-        "isab" | "bidirectional" | "segformer" | "timesformer" => run_multi(fx),
-        _ => run_one(fx).map(|t| vec![t]),
+        "isab" | "bidirectional" | "segformer" | "timesformer" | "agent" => run_multi(fx),
+        _ => {
+            let out = run_one(fx)?;
+            // Residual modules are compared as `out - x` so the residual can't hide errors.
+            let out = if fx.bool("subtract_input") {
+                (out - fx.get("x").expect("x"))?
+            } else {
+                out
+            };
+            Ok(vec![out])
+        }
     }
 }
 
@@ -180,6 +189,19 @@ fn run_multi(fx: &Fixture) -> Result<Vec<Tensor>> {
             let (out, cout) = attn.forward(x, ctx, fx.get("mask"), fx.get("context_mask"))?;
             Ok(vec![out, cout])
         }
+        "agent" => {
+            let attn = AgentSelfAttention::new(
+                dim,
+                fx.usize("num_agent_tokens"),
+                heads,
+                fx.usize("dim_head"),
+                fx.bool("talking_heads"),
+                fx.bool("gate"),
+                vb,
+            )?;
+            let (out, gathered) = attn.forward_with_agents(x, fx.get("mask"), None)?;
+            Ok(vec![out, gathered])
+        }
         "segformer" => {
             let attn = EfficientSelfAttention::new(dim, heads, fx.usize("reduction_ratio"), vb)?;
             Ok(vec![attn.forward(x)?])
@@ -194,6 +216,14 @@ fn run_multi(fx: &Fixture) -> Result<Vec<Tensor>> {
             Ok(vec![attn.forward(x, fx.usize("frames"), axis)?])
         }
         other => panic!("unknown module {other}"),
+    }
+}
+
+fn flash_norm(fx: &Fixture) -> FlashNorm {
+    match fx.cfg["norm"].as_str().expect("norm") {
+        "layer" => FlashNorm::LayerNorm,
+        "scale" => FlashNorm::ScaleNorm,
+        other => panic!("unknown norm {other}"),
     }
 }
 
@@ -327,6 +357,54 @@ fn run_one(fx: &Fixture) -> Result<Tensor> {
             )?;
             return attn.forward(x);
         }
+        "gau" => Box::new(Gau::new(
+            dim,
+            fx.usize("query_key_dim"),
+            2.0,
+            fx.bool("add_residual"),
+            causal,
+            fx.bool("laplace"),
+            flash_norm(fx),
+            vb,
+        )?),
+        "flash" => {
+            let mut cfg = FlashConfig::new(dim, fx.usize("group_size"), fx.usize("query_key_dim"));
+            cfg.causal = causal;
+            cfg.rotary_dim = fx.opt_usize("rotary_dim");
+            cfg.norm = flash_norm(fx);
+            cfg.shift_tokens = fx.bool("shift_tokens");
+            cfg.laplace_attn_fn = fx.bool("laplace");
+            cfg.reduce_group_non_causal_attn = fx.bool("reduce_group");
+            Box::new(Flash::new(cfg, vb)?)
+        }
+        "long_short" => Box::new(LongShortAttention::new(
+            dim,
+            heads,
+            dim_head,
+            causal,
+            fx.usize("window_size"),
+            fx.usize("segment_size"),
+            fx.usize("r"),
+            vb,
+        )?),
+        "h_transformer" => Box::new(HAttention1D::new(
+            dim,
+            heads,
+            dim_head,
+            fx.usize("block_size"),
+            fx.bool("rotary"),
+            vb,
+        )?),
+        "taylor" => {
+            let mut cfg = TaylorConfig::new(dim, heads, dim_head);
+            cfg.one_headed_kv = fx.bool("one_headed_kv");
+            cfg.rotary_emb = fx.bool("rotary_emb");
+            cfg.gate_value_heads = fx.bool("gate_value_heads");
+            cfg.prenorm = fx.bool("prenorm");
+            cfg.shift_tokens = fx.bool("shift_tokens");
+            cfg.remove_even_power_dups = fx.bool("remove_even_power_dups");
+            Box::new(TaylorSeriesLinearAttn::new(cfg, vb)?)
+        }
         other => panic!("unknown module {other}"),
     };
     m.forward(x, mask)
@@ -442,6 +520,20 @@ parity_tests!(
     segformer_uneven,
     timesformer_time,
     timesformer_space,
+    gau,
+    gau_causal_laplace_scalenorm,
+    flash,
+    flash_causal_rotary_shift,
+    flash_per_group_laplace_scalenorm,
+    long_short,
+    long_short_heads,
+    long_short_causal,
+    h_transformer,
+    h_transformer_levels_rotary,
+    agent,
+    agent_plain,
+    taylor,
+    taylor_all_options,
 );
 
 /// Every fixture on disk must have a test, so new Python cases can't be silently skipped.

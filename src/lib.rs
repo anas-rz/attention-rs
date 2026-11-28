@@ -21,14 +21,23 @@
 //! | [`bidirectional::BidirectionalCrossAttention`] | — | `bidirectional-cross-attention` |
 //! | [`segformer::EfficientSelfAttention`] | Xie 2021 | `segformer-pytorch` |
 //! | [`timesformer::DividedSpaceTimeAttention`] | Bertasius 2021 | `TimeSformer-pytorch` |
+//! | [`flash::Gau`], [`flash::Flash`] | Hua 2022 | `FLASH-pytorch` |
+//! | [`long_short::LongShortAttention`] | Zhu 2021 | `long-short-transformer` |
+//! | [`h_transformer::HAttention1D`] | Zhu & Soricut 2021 | `h-transformer-1d` |
+//! | [`agent::AgentSelfAttention`] | Han 2023 | `agent-attention-pytorch` |
+//! | [`taylor::TaylorSeriesLinearAttn`] | Arora 2024 (Based) | `taylor-series-linear-attention` |
 
+pub mod agent;
 pub mod axial;
 pub mod bidirectional;
 pub mod fastformer;
+pub mod flash;
+pub mod h_transformer;
 pub mod isab;
 pub mod linear;
 pub mod linformer;
 pub mod local;
+pub mod long_short;
 pub mod memory_compressed;
 pub mod memory_efficient;
 pub mod mha;
@@ -37,6 +46,7 @@ pub mod performer;
 pub mod positional;
 pub mod rela;
 pub mod segformer;
+pub mod taylor;
 pub mod timesformer;
 pub mod utils;
 
@@ -50,13 +60,17 @@ pub trait SelfAttention {
 
 pub mod prelude {
     pub use crate::SelfAttention;
+    pub use crate::agent::AgentSelfAttention;
     pub use crate::axial::AxialAttention;
     pub use crate::bidirectional::BidirectionalCrossAttention;
     pub use crate::fastformer::Fastformer;
+    pub use crate::flash::{Flash, FlashConfig, FlashNorm, Gau};
+    pub use crate::h_transformer::HAttention1D;
     pub use crate::isab::Isab;
     pub use crate::linear::LinearAttention;
     pub use crate::linformer::LinformerAttention;
     pub use crate::local::{LocalAttentionConfig, LocalMHA};
+    pub use crate::long_short::LongShortAttention;
     pub use crate::memory_compressed::MemoryCompressedAttention;
     pub use crate::memory_efficient::MemoryEfficientAttention;
     pub use crate::mha::{Attention, AttentionConfig};
@@ -64,5 +78,6 @@ pub mod prelude {
     pub use crate::performer::PerformerAttention;
     pub use crate::rela::ReLA;
     pub use crate::segformer::EfficientSelfAttention;
+    pub use crate::taylor::{TaylorConfig, TaylorSeriesLinearAttn};
     pub use crate::timesformer::{DividedAxis, DividedSpaceTimeAttention};
 }

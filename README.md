@@ -43,6 +43,11 @@ optional `(batch, seq)` `u8` key mask (`1` = keep). Parameter names follow lucid
 | `bidirectional::BidirectionalCrossAttention` (shared similarity, both directions) | — | `bidirectional-cross-attention` | — | ✅ |
 | `segformer::EfficientSelfAttention` (spatial-reduction attention) | Xie '21 | `segformer-pytorch` | — | — |
 | `timesformer::DividedSpaceTimeAttention` (time or space, with CLS) | Bertasius '21 | `TimeSformer-pytorch` | — | — |
+| `flash::Gau`, `flash::Flash` (gated attention unit, mixed-chunk attention) | Hua '22 | `FLASH-pytorch` | ✅ | ✅ |
+| `long_short::LongShortAttention` (local windows + dynamic global projection) | Zhu '21 | `long-short-transformer` | ✅ | ✅ |
+| `h_transformer::HAttention1D` (hierarchical, non-causal) | Zhu & Soricut '21 | `h-transformer-1d` | — | ✅ |
+| `agent::AgentSelfAttention` (agent tokens, talking heads, gates) | Han '23 | `agent-attention-pytorch` | — | ✅ |
+| `taylor::TaylorSeriesLinearAttn` (2nd-order Taylor feature map) | Arora '24 | `taylor-series-linear-attention` | ✅ | ✅ |
 
 Weight names and shapes match the PyTorch `state_dict`s, so lucidrains checkpoints load directly
 through `VarBuilder` (including Performer's `fast_attention.projection_matrix` and Nyström's
@@ -74,6 +79,16 @@ Conv2d-shaped `res_conv.weight`).
 - **ReLA with memory kv and a mask:** the PyTorch module expects the mask to already include the
   memory slots (it fails otherwise). Here the mask covers the sequence and memory slots are always
   kept.
+- **Long-Short, masks with several heads:** in non-causal mode PyTorch applies the `(b, n)` mask to a
+  `(b·h, n, r)` tensor without repeating it per head, so it crashes unless `heads = 1`. Here the
+  mask is repeated per head. The masked parity case uses one head, and the mask-invariance property
+  test covers several heads.
+- **Long-Short, causal with `r > 1`:** PyTorch's causal segment mask has one column per segment, so
+  it crashes for `r > 1`. Here each of a segment's `r` global tokens gets that segment's mask. The
+  causal parity case uses `r = 1`.
+- **Taylor-series linear attention, causal:** the PyTorch causal path needs the CUDA
+  `fast-transformers` kernel. Here it is computed with prefix sums and tested against the
+  non-causal module on every prefix instead of against PyTorch.
 - **Local attention, non-multiple lengths:** keys in the autopadded tail are always masked;
   local-attention only masks them when a key mask is passed.
 
@@ -81,7 +96,7 @@ Conv2d-shaped `res_conv.weight`).
 
 `cargo test` runs two suites.
 
-**Parity with PyTorch** ([tests/parity.rs](tests/parity.rs)): 59 fixtures generated from the
+**Parity with PyTorch** ([tests/parity.rs](tests/parity.rs)): 73 fixtures generated from the
 lucidrains packages. Each one loads the PyTorch weights into the Rust module, runs the same inputs,
 and requires `max |rust - torch| <= 1e-5 + 1e-4 * max |torch|`. The observed differences are 1e-7 or
 less. The cases cover masks, causal mode, GQA/MQA, rotary, ALiBi, cross-attention, shared kv, landmark
@@ -107,14 +122,24 @@ To add a case, add it to `CASES` in [parity/generate.py](parity/generate.py) and
 
 ### Parity test log
 
-Last run: 2026-11-27, torch 2.14.0+cpu, f32 on CPU, batch 2, `dim = 32`, 4 heads × 8 dims.
-Tolerance is `1e-5 + 1e-4 · max|torch|`. Result: **59 / 59 cases pass** (64 outputs
-compared), worst difference 7.2e-07.
+Last run: 2026-11-27, torch 2.14.0+cpu, f32 on CPU, batch 2, `dim = 32`, 4 heads × 8 dims (unless a case
+says otherwise). Tolerance is `1e-5 + 1e-4 · max|torch|`. Result: **73 / 73 cases pass**
+(80 outputs compared), worst difference 3.8e-06. GAU and FLASH cases compare `out − x`,
+because both layers add their input back.
 
 | Case | Reference | max \|rust − torch\| | Tolerance | Result |
 |---|---|---|---|---|
+| `flash` | FLASH-pytorch 0.1.9 | 3.81e-06 | 1.68e-03 | ✅ |
+| `flash_causal_rotary_shift` | FLASH-pytorch 0.1.9 | 3.34e-06 | 1.26e-03 | ✅ |
+| `flash_per_group_laplace_scalenorm` | FLASH-pytorch 0.1.9 | 2.38e-07 | 6.27e-05 | ✅ |
+| `gau` | FLASH-pytorch 0.1.9 | 1.19e-07 | 2.78e-05 | ✅ |
+| `gau_causal_laplace_scalenorm` | FLASH-pytorch 0.1.9 | 2.98e-08 | 2.65e-05 | ✅ |
 | `timesformer_space` | TimeSformer-pytorch 0.4.1 | 8.94e-08 | 6.36e-05 | ✅ |
 | `timesformer_time` | TimeSformer-pytorch 0.4.1 | 1.19e-07 | 6.83e-05 | ✅ |
+| `agent` | agent-attention-pytorch 0.1.7 | 1.79e-07 | 6.78e-05 | ✅ |
+| `agent` (2nd output) | agent-attention-pytorch 0.1.7 | 2.38e-07 | 1.63e-04 | ✅ |
+| `agent_plain` | agent-attention-pytorch 0.1.7 | 5.22e-08 | 2.95e-05 | ✅ |
+| `agent_plain` (2nd output) | agent-attention-pytorch 0.1.7 | 8.94e-08 | 5.59e-05 | ✅ |
 | `axial_2d` | axial-attention 0.6.1 | 1.34e-07 | 9.57e-05 | ✅ |
 | `axial_2d_channels_first` | axial-attention 0.6.1 | 1.49e-07 | 9.80e-05 | ✅ |
 | `axial_3d_sequential` | axial-attention 0.6.1 | 2.98e-08 | 2.83e-05 | ✅ |
@@ -124,6 +149,8 @@ compared), worst difference 7.2e-07.
 | `bidirectional_talking_prenorm` (2nd output) | bidirectional-cross-attention 0.1.0 | 7.15e-07 | 2.47e-04 | ✅ |
 | `fastformer` | fast-transformer-pytorch 0.0.4 | 3.58e-07 | 2.45e-04 | ✅ |
 | `fastformer_rotary` | fast-transformer-pytorch 0.0.4 | 3.58e-07 | 2.84e-04 | ✅ |
+| `h_transformer` | h-transformer-1d 0.1.9 | 5.96e-08 | 6.19e-05 | ✅ |
+| `h_transformer_levels_rotary` | h-transformer-1d 0.1.9 | 8.94e-08 | 5.15e-05 | ✅ |
 | `isab` | isab-pytorch 0.3.0 | 2.98e-08 | 1.59e-05 | ✅ |
 | `isab` (2nd output) | isab-pytorch 0.3.0 | 1.04e-07 | 3.41e-05 | ✅ |
 | `isab_external_latents` | isab-pytorch 0.3.0 | 2.98e-08 | 1.70e-05 | ✅ |
@@ -138,6 +165,9 @@ compared), worst difference 7.2e-07.
 | `local_mha_causal` | local-attention 1.11.2 | 8.94e-08 | 8.09e-05 | ✅ |
 | `local_mha_causal_windows` | local-attention 1.11.2 | 7.45e-08 | 8.74e-05 | ✅ |
 | `local_mha_padded_mask` | local-attention 1.11.2 | 6.71e-08 | 3.87e-05 | ✅ |
+| `long_short` | long-short-transformer 0.0.5 | 2.38e-07 | 1.18e-04 | ✅ |
+| `long_short_causal` | long-short-transformer 0.0.5 | 2.98e-07 | 1.58e-04 | ✅ |
+| `long_short_heads` | long-short-transformer 0.0.5 | 2.38e-07 | 1.04e-04 | ✅ |
 | `memory_compressed` | memory-compressed-attention 0.0.7 | 1.79e-07 | 7.54e-05 | ✅ |
 | `memory_compressed_causal` | memory-compressed-attention 0.0.7 | 2.38e-07 | 9.46e-05 | ✅ |
 | `memory_efficient` | memory-efficient-attention-pytorch 0.1.6 | 5.96e-08 | 3.54e-05 | ✅ |
@@ -151,6 +181,8 @@ compared), worst difference 7.2e-07.
 | `rela_causal_mem_squared` | rela-transformer 0.0.7 | 4.77e-07 | 1.42e-04 | ✅ |
 | `segformer` | segformer-pytorch 0.0.6 | 1.19e-07 | 5.04e-05 | ✅ |
 | `segformer_uneven` | segformer-pytorch 0.0.6 | 2.83e-07 | 6.35e-05 | ✅ |
+| `taylor` | taylor-series-linear-attention 0.2.0 | 7.45e-08 | 4.11e-05 | ✅ |
+| `taylor_all_options` | taylor-series-linear-attention 0.2.0 | 4.47e-08 | 2.69e-05 | ✅ |
 | `mha` | x-transformers 2.32.5 | 7.45e-08 | 3.57e-05 | ✅ |
 | `mha_attn_sink` | x-transformers 2.32.5 | 8.94e-08 | 5.12e-05 | ✅ |
 | `mha_attn_sink_topk_talking` | x-transformers 2.32.5 | 2.38e-07 | 8.56e-05 | ✅ |
@@ -178,9 +210,9 @@ compared), worst difference 7.2e-07.
 | `mha_talking_heads` | x-transformers 2.32.5 | 1.49e-07 | 1.50e-04 | ✅ |
 | `mha_zero_kv` | x-transformers 2.32.5 | 1.19e-07 | 6.48e-05 | ✅ |
 
-`linear-attention-transformer` was an editable install of commit `24ecf20`. The Fastformer rotary
-case wraps rotary-embedding-torch to drop the `cache_key` argument that fast-transformer-pytorch
-0.0.4 still passes (removed in rotary-embedding-torch 0.9). The causal Performer
+`linear-attention-transformer` was an editable install of commit `24ecf20`. The Fastformer and
+Long-Short cases wrap rotary-embedding-torch to drop the `cache_key` argument those packages still
+pass (removed in rotary-embedding-torch 0.9). The causal Performer
 case runs with `Stabilizer::PerSequence` so it matches PyTorch exactly.
 
 **Property tests** ([tests/attention.rs](tests/attention.rs)):

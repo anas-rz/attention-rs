@@ -33,7 +33,7 @@ def make_mask(n, masked_tail):
     return mask
 
 
-def perturb_extras(module, std=0.3):
+def perturb_extras(module, std=0.3, only=None):
     """Add noise to every trainable parameter except the main q/k/v/out projections.
 
     Many extras start at an identity or zero (talking heads use `dirac_`, gates start at zero, scales at
@@ -42,6 +42,8 @@ def perturb_extras(module, std=0.3):
     with torch.no_grad():
         for name, p in module.named_parameters():
             # Skip frozen parameters such as rotary-embedding-torch's `freqs`.
+            if only is not None and not any(key in name for key in only):
+                continue
             if p.requires_grad and not name.startswith(("to_q.", "to_k.", "to_v.", "to_kv.", "to_qkv.", "to_out.")):
                 p.add_(torch.randn_like(p) * std)
 
@@ -161,19 +163,20 @@ def local_mha(cfg):
     return m, lambda m, x, mask, *_: m(x, mask=mask)
 
 
+class DropCacheKey(torch.nn.Module):
+    """Several lucidrains packages pass `cache_key=` to rotary-embedding-torch, which 0.9 removed."""
+
+    def __init__(self, rot):
+        super().__init__()
+        self.rot = rot
+
+    def forward(self, t, cache_key=None):
+        return self.rot(t)
+
+
 def fastformer(cfg):
     from fast_transformer_pytorch.fast_transformer_pytorch import FastAttention
     from rotary_embedding_torch import RotaryEmbedding
-
-    class DropCacheKey(torch.nn.Module):
-        """fast-transformer-pytorch 0.0.4 passes `cache_key=`, which rotary-embedding-torch 0.9 removed."""
-
-        def __init__(self, rot):
-            super().__init__()
-            self.rot = rot
-
-        def forward(self, t, cache_key=None):
-            return self.rot(t)
 
     kw = dict(max_seq_len=cfg["n"], pos_emb=DropCacheKey(RotaryEmbedding(cfg["dim_head"] // 2))) if cfg["rotary"] else {}
     m = FastAttention(cfg["dim"], heads=cfg["heads"], dim_head=cfg["dim_head"], **kw)
@@ -265,6 +268,84 @@ def timesformer(cfg):
     return m, fwd
 
 
+def flash_gau(cfg):
+    import torch.nn as nn
+    from flash_pytorch.flash_pytorch import GAU, ScaleNorm
+
+    m = GAU(
+        dim=cfg["dim"], query_key_dim=cfg["query_key_dim"], expansion_factor=2.0,
+        add_residual=cfg["add_residual"], causal=cfg["causal"], laplace_attn_fn=cfg["laplace"],
+        norm_klass=ScaleNorm if cfg["norm"] == "scale" else nn.LayerNorm,
+    )
+    perturb_extras(m, std=0.5, only=("offsetscale",))  # gammas start at N(0, 0.02)
+    return m, lambda m, x, mask, *_: m(x, mask=mask)
+
+
+def flash(cfg):
+    import torch.nn as nn
+    from flash_pytorch.flash_pytorch import FLASH, ScaleNorm
+    from rotary_embedding_torch import RotaryEmbedding
+
+    m = FLASH(
+        dim=cfg["dim"], group_size=cfg["group_size"], query_key_dim=cfg["query_key_dim"],
+        expansion_factor=2.0, causal=cfg["causal"],
+        rotary_pos_emb=RotaryEmbedding(cfg["rotary_dim"]) if cfg.get("rotary_dim") else None,
+        norm_klass=ScaleNorm if cfg["norm"] == "scale" else nn.LayerNorm,
+        shift_tokens=cfg["shift_tokens"], laplace_attn_fn=cfg["laplace"],
+        reduce_group_non_causal_attn=cfg["reduce_group"],
+    )
+    perturb_extras(m, std=0.5, only=("qk_offset_scale",))  # gammas start at N(0, 0.02)
+    return m, lambda m, x, mask, *_: m(x, mask=mask)
+
+
+def long_short(cfg):
+    from long_short_transformer.long_short_transformer import LongShortAttention
+    from rotary_embedding_torch import RotaryEmbedding
+
+    m = LongShortAttention(
+        dim=cfg["dim"], heads=cfg["heads"], dim_head=cfg["dim_head"], causal=cfg["causal"],
+        window_size=cfg["window_size"], segment_size=cfg["segment_size"], r=cfg["r"],
+        pos_emb=DropCacheKey(RotaryEmbedding(cfg["dim_head"])),
+    )
+    perturb_extras(m)  # LayerNorms start at identity
+    return m, lambda m, x, mask, *_: m(x, mask=mask)
+
+
+def h_transformer(cfg):
+    from h_transformer_1d.h_transformer_1d import HAttention1D
+    from rotary_embedding_torch import RotaryEmbedding
+
+    m = HAttention1D(
+        cfg["dim"], heads=cfg["heads"], dim_head=cfg["dim_head"], block_size=cfg["block_size"],
+        pos_emb=RotaryEmbedding(cfg["dim_head"]) if cfg["rotary"] else None,
+    )
+    return m, lambda m, x, mask, *_: m(x, mask=mask)
+
+
+def agent(cfg):
+    from agent_attention_pytorch import AgentSelfAttention
+
+    m = AgentSelfAttention(
+        cfg["dim"], num_agent_tokens=cfg["num_agent_tokens"], dim_head=cfg["dim_head"],
+        heads=cfg["heads"], talking_heads=cfg["talking_heads"], gate=cfg["gate"],
+    )
+    perturb_extras(m, std=1.0)  # agent tokens start at N(0, 0.02)
+    return m, lambda m, x, mask, *_: m(x, mask=mask, return_agent_tokens=True)
+
+
+def taylor(cfg):
+    from taylor_series_linear_attention import TaylorSeriesLinearAttn
+
+    m = TaylorSeriesLinearAttn(
+        cfg["dim"], dim_head=cfg["dim_head"], heads=cfg["heads"], one_headed_kv=cfg["one_headed_kv"],
+        rotary_emb=cfg["rotary_emb"], gate_value_heads=cfg["gate_value_heads"], prenorm=cfg["prenorm"],
+        shift_tokens=cfg["shift_tokens"], remove_even_power_dups=cfg["remove_even_power_dups"],
+    )
+    if cfg["prenorm"]:
+        perturb_extras(m)
+    return m, lambda m, x, mask, *_: m(x, mask=mask)
+
+
 BUILDERS = {
     "mha": x_transformers_attention,
     "memory_efficient": memory_efficient,
@@ -281,6 +362,12 @@ BUILDERS = {
     "bidirectional": bidirectional,
     "segformer": segformer,
     "timesformer": timesformer,
+    "gau": flash_gau,
+    "flash": flash,
+    "long_short": long_short,
+    "h_transformer": h_transformer,
+    "agent": agent,
+    "taylor": taylor,
 }
 
 # ---------------------------------------------------------------------------- cases
@@ -365,6 +452,27 @@ CASES = {
     # TimeSformer-pytorch divided attention: n = 1 (cls) + frames * patches
     "timesformer_time": dict(module="timesformer", n=1 + 3 * 5, masked_tail=0, frames=3, axis="time", **H),
     "timesformer_space": dict(module="timesformer", n=1 + 3 * 5, masked_tail=0, frames=3, axis="space", **H),
+    # FLASH-pytorch. `subtract_input`: compare out - x, since both layers add their input back.
+    "gau": dict(module="gau", n=20, masked_tail=5, query_key_dim=16, add_residual=True, causal=False, laplace=False, norm="layer", subtract_input=True, dim=DIM, heads=1),
+    "gau_causal_laplace_scalenorm": dict(module="gau", n=20, masked_tail=0, query_key_dim=16, add_residual=False, causal=True, laplace=True, norm="scale", dim=DIM, heads=1),
+    "flash": dict(module="flash", n=30, masked_tail=5, group_size=8, query_key_dim=16, causal=False, norm="layer", shift_tokens=False, laplace=False, reduce_group=True, subtract_input=True, dim=DIM, heads=1),
+    "flash_causal_rotary_shift": dict(module="flash", n=30, masked_tail=0, group_size=8, query_key_dim=16, rotary_dim=16, causal=True, norm="layer", shift_tokens=True, laplace=False, reduce_group=True, subtract_input=True, dim=DIM, heads=1),
+    "flash_per_group_laplace_scalenorm": dict(module="flash", n=24, masked_tail=3, group_size=8, query_key_dim=16, causal=False, norm="scale", shift_tokens=False, laplace=True, reduce_group=False, subtract_input=True, dim=DIM, heads=1),
+    # long-short-transformer
+    # Non-causal masks only work upstream with one head (the mask isn't repeated across heads).
+    "long_short": dict(module="long_short", n=28, masked_tail=5, causal=False, window_size=8, segment_size=4, r=2, dim=DIM, heads=1, dim_head=16),
+    "long_short_heads": dict(module="long_short", n=32, masked_tail=0, causal=False, window_size=8, segment_size=4, r=3, **H),
+    # Causal only works upstream with r = 1 (its segment mask has one column per segment).
+    "long_short_causal": dict(module="long_short", n=30, masked_tail=3, causal=True, window_size=8, segment_size=4, r=1, **H),
+    # h-transformer-1d (non-causal HAttention1D)
+    "h_transformer": dict(module="h_transformer", n=30, masked_tail=5, block_size=4, rotary=False, **H),
+    "h_transformer_levels_rotary": dict(module="h_transformer", n=60, masked_tail=7, block_size=4, rotary=True, **H),
+    # agent-attention-pytorch (second output: the gathered agent tokens)
+    "agent": dict(module="agent", n=20, masked_tail=5, num_agent_tokens=6, talking_heads=True, gate=True, **H),
+    "agent_plain": dict(module="agent", n=20, masked_tail=0, num_agent_tokens=3, talking_heads=False, gate=False, **H),
+    # taylor-series-linear-attention (non-causal: the causal path needs the CUDA fast-transformers kernel)
+    "taylor": dict(module="taylor", n=20, masked_tail=5, one_headed_kv=False, rotary_emb=False, gate_value_heads=False, prenorm=False, shift_tokens=False, remove_even_power_dups=False, dim=DIM, heads=4, dim_head=4),
+    "taylor_all_options": dict(module="taylor", n=20, masked_tail=5, one_headed_kv=True, rotary_emb=True, gate_value_heads=True, prenorm=True, shift_tokens=True, remove_even_power_dups=True, dim=DIM, heads=4, dim_head=4),
 }
 
 
@@ -392,6 +500,8 @@ def generate(name, cfg, seed):
     with torch.no_grad():
         out = fwd(module, x, mask, context, context_mask)
     outs = out if isinstance(out, tuple) else (out,)
+    if cfg.get("subtract_input"):
+        outs = (outs[0] - x, *outs[1:])
 
     tensors = {f"model.{k}": v.contiguous() for k, v in module.state_dict().items()}
     tensors["x"] = x

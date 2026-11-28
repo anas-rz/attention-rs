@@ -77,14 +77,14 @@ drives `x_transformers.Attention`. The flag names are x-transformers' constructo
 | | Reformer (LSH attention) | `reformer-pytorch` | Hash queries/keys into buckets and attend within them; reversible layers | 🔴 |
 | | Routing Transformer | `routing-transformer` | Online k-means clusters tokens; attend within clusters | 🔴 |
 | | Sinkhorn attention | `sinkhorn-transformer` | Learned soft sorting of blocks, then block-local attention | 🔴 |
-| | H-Transformer-1D | `h-transformer-1d` | Hierarchical (multi-resolution) attention, linear cost | 🟡 |
-| | Long-Short Transformer | `long-short-transformer` | Local window + dynamic low-rank global projection | 🟡 |
-| | FLASH / Gated Attention Unit | `FLASH-pytorch` | GAU with mixed chunk attention ("Transformer Quality in Linear Time") | 🟡 |
+| ✅ | H-Transformer-1D (non-causal; causal not yet) | `h-transformer-1d` | Hierarchical (multi-resolution) attention, linear cost | 🟡 |
+| ✅ | Long-Short Transformer | `long-short-transformer` | Local window + dynamic low-rank global projection | 🟡 |
+| ✅ | FLASH / Gated Attention Unit | `FLASH-pytorch` | GAU with mixed chunk attention ("Transformer Quality in Linear Time") | 🟡 |
 | ✅ | Fastformer (additive attention) | `fast-transformer-pytorch` | Global query/key vectors via additive attention | 🟢 |
 | ✅ | Memory-compressed attention | `memory-compressed-attention` | Strided conv compresses keys/values | 🟢 |
 | | Native Sparse Attention (DeepSeek) | `native-sparse-attention-pytorch` | Compressed + selected + sliding-window branches | 🔴 |
-| | Taylor-series linear attention | `taylor-series-linear-attention` | 2nd-order Taylor feature map for exp | 🟡 |
-| | Agent attention | `agent-attention-pytorch` | Small set of agent tokens mediates q→k | 🟡 |
+| ✅ | Taylor-series linear attention | `taylor-series-linear-attention` | 2nd-order Taylor feature map for exp | 🟡 |
+| ✅ | Agent attention | `agent-attention-pytorch` | Small set of agent tokens mediates q→k | 🟡 |
 | | Kronecker attention | `kronecker-attention-pytorch` | Attention over Kronecker-factored 2-D inputs | 🟡 |
 | | CoLT5 conditional attention | `CoLT5-attention` | Router picks heavy tokens for full attention | 🟡 |
 | | Mixture of attention | `mixture-of-attention` | Route tokens to different attention experts | 🟡 |
