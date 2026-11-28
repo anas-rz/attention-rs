@@ -132,6 +132,15 @@ fn apply_xt_options(mut cfg: AttentionConfig, fx: &Fixture) -> AttentionConfig {
             "gate_values" => cfg.gate_values(as_bool(v)),
             "output_gate" => cfg.output_gate(as_bool(v)),
             "head_learned_sink" => cfg.head_learned_sink(as_bool(v)),
+            // Like softclamp: a flag plus a dimension.
+            "use_latent_q" if as_bool(v) => {
+                cfg.latent_q(as_usize(xt.get("dim_latent_q").expect("dim_latent_q")))
+            }
+            "use_latent_kv" if as_bool(v) => {
+                cfg.latent_kv(as_usize(xt.get("dim_latent_kv").expect("dim_latent_kv")))
+            }
+            "use_latent_q" | "use_latent_kv" | "dim_latent_q" | "dim_latent_kv" => cfg,
+            "latent_rope_subheads" => cfg.latent_rope_subheads(as_usize(v)),
             other => panic!("x-transformers option `{other}` is not mapped in tests/parity.rs"),
         };
     }
@@ -143,7 +152,9 @@ fn apply_xt_options(mut cfg: AttentionConfig, fx: &Fixture) -> AttentionConfig {
 /// return a second tensor, compared against the fixture's `output2`.
 fn run(fx: &Fixture) -> Result<Vec<Tensor>> {
     match fx.cfg["module"].as_str().expect("module") {
-        "isab" | "bidirectional" | "segformer" | "timesformer" | "agent" => run_multi(fx),
+        "isab" | "bidirectional" | "segformer" | "timesformer" | "agent" | "infini" => {
+            run_multi(fx)
+        }
         _ => {
             let out = run_one(fx)?;
             // Residual modules are compared as `out - x` so the residual can't hide errors.
@@ -201,6 +212,19 @@ fn run_multi(fx: &Fixture) -> Result<Vec<Tensor>> {
             )?;
             let (out, gathered) = attn.forward_with_agents(x, fx.get("mask"), None)?;
             Ok(vec![out, gathered])
+        }
+        "infini" => {
+            let attn = InfiniAttention::new(
+                dim,
+                heads,
+                fx.usize("dim_head"),
+                fx.bool("use_mem_delta_rule"),
+                fx.bool("learned_delta_update"),
+                vb,
+            )?;
+            let (out, mem) = attn.forward_segments(x, fx.usize("segment_len"), None)?;
+            let mem = mem.expect("at least one segment");
+            Ok(vec![out, mem.kv, mem.norm])
         }
         "segformer" => {
             let attn = EfficientSelfAttention::new(dim, heads, fx.usize("reduction_ratio"), vb)?;
@@ -405,6 +429,30 @@ fn run_one(fx: &Fixture) -> Result<Tensor> {
             cfg.remove_even_power_dups = fx.bool("remove_even_power_dups");
             Box::new(TaylorSeriesLinearAttn::new(cfg, vb)?)
         }
+        "perceiver" => {
+            let attn = PerceiverAttention::new(
+                dim,
+                fx.opt_usize("dim_context"),
+                heads,
+                dim_head,
+                fx.bool("queries_contribute_kv"),
+                fx.bool("prenorm"),
+                vb,
+            )?;
+            let inverted = fx.bool("inverted");
+            return match fx.get("context") {
+                Some(ctx) => {
+                    attn.forward_with_context(x, Some(ctx), fx.get("context_mask"), inverted)
+                }
+                None => attn.forward_with_context(x, None, mask, inverted),
+            };
+        }
+        "perceiver_ar" => {
+            let attn =
+                CausalPrefixAttention::new(dim, heads, dim_head, Some(32.max(dim_head / 2)), vb)?;
+            let prefix = fx.get("context").expect("context");
+            return attn.forward(x, prefix, fx.get("context_mask"));
+        }
         other => panic!("unknown module {other}"),
     };
     m.forward(x, mask)
@@ -534,6 +582,18 @@ parity_tests!(
     agent_plain,
     taylor,
     taylor_all_options,
+    mha_mla,
+    mha_mla_kv_qk_norm_mem,
+    mha_mla_two_rope_heads,
+    infini,
+    infini_delta_rule,
+    infini_learned_update,
+    infini_delta_learned,
+    perceiver_cross,
+    perceiver_cross_inverted_qkv,
+    perceiver_self,
+    perceiver_ar,
+    perceiver_ar_partial_rotary,
 );
 
 /// Every fixture on disk must have a test, so new Python cases can't be silently skipped.

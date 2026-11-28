@@ -346,6 +346,63 @@ def taylor(cfg):
     return m, lambda m, x, mask, *_: m(x, mask=mask)
 
 
+def infini(cfg):
+    from infini_transformer_pytorch.infini_transformer import CausalAttention
+
+    m = CausalAttention(
+        cfg["dim"], dim_head=cfg["dim_head"], heads=cfg["heads"],
+        use_mem_delta_rule=cfg["use_mem_delta_rule"], learned_delta_update=cfg["learned_delta_update"],
+    )
+    perturb_extras(m)
+    with torch.no_grad():
+        # Gates start at 10 (sigmoid ~ 1, memory unused); spread them so both paths matter.
+        m.fastweight_mem.head_gates.copy_(torch.randn(cfg["heads"]) * 1.5)
+
+    def fwd(m, x, *_):
+        # Consecutive segments, carrying the compressive memory. Outputs: the concatenated
+        # segment outputs, then the final memory (kv matrix, normaliser).
+        outs, mem = [], None
+        for seg in x.split(cfg["segment_len"], dim=1):
+            out, _, mem = m(seg, past_memories=mem, return_new_memories=True)
+            outs.append(out)
+        return torch.cat(outs, dim=1), mem.kv_mem, mem.k_norm
+
+    return m, fwd
+
+
+def perceiver(cfg):
+    from perceiver_pytorch.perceiver_pytorch import Attention, PreNorm
+
+    attn = Attention(
+        cfg["dim"], cfg.get("dim_context"), heads=cfg["heads"], dim_head=cfg["dim_head"],
+        queries_contribute_kv=cfg["queries_contribute_kv"],
+    )
+    m = PreNorm(cfg["dim"], attn, context_dim=cfg.get("dim_context")) if cfg["prenorm"] else attn
+    perturb_extras(m, only=("norm",))  # LayerNorms start at identity
+
+    def fwd(m, x, mask, context, context_mask):
+        if context is not None:
+            return m(x, context=context, mask=context_mask, inverted_attention=cfg["inverted"])
+        return m(x, mask=mask, inverted_attention=cfg["inverted"])
+
+    return m, fwd
+
+
+def perceiver_ar(cfg):
+    from perceiver_ar_pytorch.perceiver_ar_pytorch import CausalPrefixAttention, RotaryEmbedding
+
+    m = CausalPrefixAttention(dim=cfg["dim"], dim_head=cfg["dim_head"], heads=cfg["heads"])
+    perturb_extras(m, only=("norm",))
+    # PerceiverAR's rotary: max(32, dim_head // 2) dims over the full (prefix + query) length.
+    rotary = RotaryEmbedding(max(32, cfg["dim_head"] // 2))
+
+    def fwd(m, x, mask, context, context_mask):
+        pos = rotary(context.shape[1] + x.shape[1], device=x.device)
+        return m(x, context, context_mask=context_mask, rotary_pos_emb=pos)
+
+    return m, fwd
+
+
 BUILDERS = {
     "mha": x_transformers_attention,
     "memory_efficient": memory_efficient,
@@ -368,6 +425,9 @@ BUILDERS = {
     "h_transformer": h_transformer,
     "agent": agent,
     "taylor": taylor,
+    "infini": infini,
+    "perceiver": perceiver,
+    "perceiver_ar": perceiver_ar,
 }
 
 # ---------------------------------------------------------------------------- cases
@@ -473,6 +533,22 @@ CASES = {
     # taylor-series-linear-attention (non-causal: the causal path needs the CUDA fast-transformers kernel)
     "taylor": dict(module="taylor", n=20, masked_tail=5, one_headed_kv=False, rotary_emb=False, gate_value_heads=False, prenorm=False, shift_tokens=False, remove_even_power_dups=False, dim=DIM, heads=4, dim_head=4),
     "taylor_all_options": dict(module="taylor", n=20, masked_tail=5, one_headed_kv=True, rotary_emb=True, gate_value_heads=True, prenorm=True, shift_tokens=True, remove_even_power_dups=True, dim=DIM, heads=4, dim_head=4),
+    # x-transformers multi-latent attention (DeepSeek MLA)
+    "mha_mla": dict(module="mha", n=24, masked_tail=5, causal=True, rotary_dim=4, perturb=True, xt=dict(use_latent_q=True, dim_latent_q=16, use_latent_kv=True, dim_latent_kv=12, latent_rope_subheads=1), **H),
+    "mha_mla_kv_qk_norm_mem": dict(module="mha", n=24, masked_tail=0, causal=False, perturb=True, xt=dict(use_latent_kv=True, dim_latent_kv=16, qk_norm=True, num_mem_kv=2), **H),
+    "mha_mla_two_rope_heads": dict(module="mha", n=24, masked_tail=4, causal=False, rotary_dim=8, perturb=True, xt=dict(use_latent_kv=True, dim_latent_kv=10, latent_rope_subheads=2), **H),
+    # infini-transformer-pytorch (segments of `segment_len`; outputs: segment outputs, memory kv, memory norm)
+    "infini": dict(module="infini", n=24, masked_tail=0, segment_len=8, use_mem_delta_rule=False, learned_delta_update=False, **H),
+    "infini_delta_rule": dict(module="infini", n=24, masked_tail=0, segment_len=8, use_mem_delta_rule=True, learned_delta_update=False, **H),
+    "infini_learned_update": dict(module="infini", n=20, masked_tail=0, segment_len=8, use_mem_delta_rule=False, learned_delta_update=True, **H),
+    "infini_delta_learned": dict(module="infini", n=24, masked_tail=0, segment_len=6, use_mem_delta_rule=True, learned_delta_update=True, **H),
+    # perceiver-pytorch PreNorm(Attention): `n` latents cross-attending to a `context_len` input
+    "perceiver_cross": dict(module="perceiver", n=6, masked_tail=0, context_len=20, dim_context=24, context_masked_tail=5, queries_contribute_kv=False, inverted=False, prenorm=True, dim=DIM, heads=2, dim_head=16),
+    "perceiver_cross_inverted_qkv": dict(module="perceiver", n=6, masked_tail=0, context_len=20, dim_context=DIM, context_masked_tail=5, queries_contribute_kv=True, inverted=True, prenorm=True, dim=DIM, heads=2, dim_head=16),
+    "perceiver_self": dict(module="perceiver", n=20, masked_tail=4, queries_contribute_kv=False, inverted=False, prenorm=False, **H),
+    # perceiver-ar-pytorch CausalPrefixAttention: `n` queries after a `context_len` prefix
+    "perceiver_ar": dict(module="perceiver_ar", n=12, masked_tail=0, context_len=20, context_masked_tail=6, dim=DIM, heads=4, dim_head=32),
+    "perceiver_ar_partial_rotary": dict(module="perceiver_ar", n=10, masked_tail=0, context_len=16, dim=DIM, heads=2, dim_head=64),
 }
 
 

@@ -6,7 +6,7 @@
 //!
 //! | Module | Paper | lucidrains repo |
 //! |---|---|---|
-//! | [`mha::Attention`] (MHA / MQA / GQA, RoPE, ALiBi) | Vaswani 2017, Shazeer 2019, Ainslie 2023 | `x-transformers` |
+//! | [`mha::Attention`] (MHA / MQA / GQA / MLA, RoPE, ALiBi) | Vaswani 2017, Shazeer 2019, Ainslie 2023 | `x-transformers` |
 //! | [`memory_efficient::MemoryEfficientAttention`] | Rabe & Staats 2021 | `memory-efficient-attention-pytorch` |
 //! | [`linear::LinearAttention`] | Shen 2018, Katharopoulos 2020 | `linear-attention-transformer` |
 //! | [`performer::PerformerAttention`] | Choromanski 2020 | `performer-pytorch` |
@@ -26,6 +26,9 @@
 //! | [`h_transformer::HAttention1D`] | Zhu & Soricut 2021 | `h-transformer-1d` |
 //! | [`agent::AgentSelfAttention`] | Han 2023 | `agent-attention-pytorch` |
 //! | [`taylor::TaylorSeriesLinearAttn`] | Arora 2024 (Based) | `taylor-series-linear-attention` |
+//! | [`infini::InfiniAttention`] | Munkhdalai 2024 | `infini-transformer-pytorch` |
+//! | [`perceiver::PerceiverAttention`] | Jaegle 2021 | `perceiver-pytorch` |
+//! | [`perceiver_ar::CausalPrefixAttention`] | Hawthorne 2022 | `perceiver-ar-pytorch` |
 
 pub mod agent;
 pub mod axial;
@@ -33,6 +36,7 @@ pub mod bidirectional;
 pub mod fastformer;
 pub mod flash;
 pub mod h_transformer;
+pub mod infini;
 pub mod isab;
 pub mod linear;
 pub mod linformer;
@@ -42,6 +46,8 @@ pub mod memory_compressed;
 pub mod memory_efficient;
 pub mod mha;
 pub mod nystrom;
+pub mod perceiver;
+pub mod perceiver_ar;
 pub mod performer;
 pub mod positional;
 pub mod rela;
@@ -66,6 +72,7 @@ pub mod prelude {
     pub use crate::fastformer::Fastformer;
     pub use crate::flash::{Flash, FlashConfig, FlashNorm, Gau};
     pub use crate::h_transformer::HAttention1D;
+    pub use crate::infini::{InfiniAttention, Memories};
     pub use crate::isab::Isab;
     pub use crate::linear::LinearAttention;
     pub use crate::linformer::LinformerAttention;
@@ -75,6 +82,8 @@ pub mod prelude {
     pub use crate::memory_efficient::MemoryEfficientAttention;
     pub use crate::mha::{Attention, AttentionConfig};
     pub use crate::nystrom::NystromAttention;
+    pub use crate::perceiver::PerceiverAttention;
+    pub use crate::perceiver_ar::CausalPrefixAttention;
     pub use crate::performer::PerformerAttention;
     pub use crate::rela::ReLA;
     pub use crate::segformer::EfficientSelfAttention;

@@ -28,7 +28,7 @@ optional `(batch, seq)` `u8` key mask (`1` = keep). Parameter names follow lucid
 
 | Module | Paper | lucidrains repo | Causal | Mask |
 |---|---|---|---|---|
-| `mha::Attention` — MHA / MQA / GQA, RoPE, ALiBi, T5 and dynamic position bias, cross-attn, plus x-transformers options: QK-norm, memory kv, zero kv, talking heads, sparse top-k, logit soft-clamp, head scale, value/output gates, attention sinks | Vaswani '17, Shazeer '19, Ainslie '23 | `x-transformers` | ✅ | ✅ |
+| `mha::Attention` — MHA / MQA / GQA, RoPE, ALiBi, T5 and dynamic position bias, cross-attn, plus x-transformers options: QK-norm, memory kv, zero kv, talking heads, sparse top-k, logit soft-clamp, head scale, value/output gates, attention sinks, multi-latent attention (latent q/kv, decoupled RoPE) | Vaswani '17, Shazeer '19, Ainslie '23 | `x-transformers` | ✅ | ✅ |
 | `memory_efficient::MemoryEfficientAttention` (exact, chunked online softmax) | Rabe & Staats '21 | `memory-efficient-attention-pytorch` | ✅ | ✅ |
 | `linear::LinearAttention` | Shen '18, Katharopoulos '20 | `linear-attention-transformer` | ✅ | ✅ |
 | `performer::PerformerAttention` (FAVOR+, orthogonal random features) | Choromanski '20 | `performer-pytorch` | ✅ | ✅ |
@@ -48,6 +48,9 @@ optional `(batch, seq)` `u8` key mask (`1` = keep). Parameter names follow lucid
 | `h_transformer::HAttention1D` (hierarchical, non-causal) | Zhu & Soricut '21 | `h-transformer-1d` | — | ✅ |
 | `agent::AgentSelfAttention` (agent tokens, talking heads, gates) | Han '23 | `agent-attention-pytorch` | — | ✅ |
 | `taylor::TaylorSeriesLinearAttn` (2nd-order Taylor feature map) | Arora '24 | `taylor-series-linear-attention` | ✅ | ✅ |
+| `infini::InfiniAttention` (segment attention + compressive memory, delta rule) | Munkhdalai '24 | `infini-transformer-pytorch` | ✅ | — |
+| `perceiver::PerceiverAttention` (latent cross/self-attention, queries-as-kv, inverted) | Jaegle '21 | `perceiver-pytorch` | — | ✅ |
+| `perceiver_ar::CausalPrefixAttention` (causal queries over a long prefix) | Hawthorne '22 | `perceiver-ar-pytorch` | ✅ | ✅ |
 
 Weight names and shapes match the PyTorch `state_dict`s, so lucidrains checkpoints load directly
 through `VarBuilder` (including Performer's `fast_attention.projection_matrix` and Nyström's
@@ -89,6 +92,8 @@ Conv2d-shaped `res_conv.weight`).
 - **Taylor-series linear attention, causal:** the PyTorch causal path needs the CUDA
   `fast-transformers` kernel. Here it is computed with prefix sums and tested against the
   non-causal module on every prefix instead of against PyTorch.
+- **Multi-latent attention with `dim_context`:** x-transformers sizes `to_latent_kv` by `dim`, so
+  latent kv cross-attention fails there unless `dim_context == dim`. Here it takes `dim_context`.
 - **Local attention, non-multiple lengths:** keys in the autopadded tail are always masked;
   local-attention only masks them when a key mask is passed.
 
@@ -96,7 +101,7 @@ Conv2d-shaped `res_conv.weight`).
 
 `cargo test` runs two suites.
 
-**Parity with PyTorch** ([tests/parity.rs](tests/parity.rs)): 73 fixtures generated from the
+**Parity with PyTorch** ([tests/parity.rs](tests/parity.rs)): 85 fixtures generated from the
 lucidrains packages. Each one loads the PyTorch weights into the Rust module, runs the same inputs,
 and requires `max |rust - torch| <= 1e-5 + 1e-4 * max |torch|`. The observed differences are 1e-7 or
 less. The cases cover masks, causal mode, GQA/MQA, rotary, ALiBi, cross-attention, shared kv, landmark
@@ -123,8 +128,8 @@ To add a case, add it to `CASES` in [parity/generate.py](parity/generate.py) and
 ### Parity test log
 
 Last run: 2026-11-27, torch 2.14.0+cpu, f32 on CPU, batch 2, `dim = 32`, 4 heads × 8 dims (unless a case
-says otherwise). Tolerance is `1e-5 + 1e-4 · max|torch|`. Result: **73 / 73 cases pass**
-(80 outputs compared), worst difference 3.8e-06. GAU and FLASH cases compare `out − x`,
+says otherwise). Tolerance is `1e-5 + 1e-4 · max|torch|`. Result: **85 / 85 cases pass**
+(100 outputs compared), worst difference 3.8e-06. GAU and FLASH cases compare `out − x`,
 because both layers add their input back.
 
 | Case | Reference | max \|rust − torch\| | Tolerance | Result |
@@ -151,6 +156,18 @@ because both layers add their input back.
 | `fastformer_rotary` | fast-transformer-pytorch 0.0.4 | 3.58e-07 | 2.84e-04 | ✅ |
 | `h_transformer` | h-transformer-1d 0.1.9 | 5.96e-08 | 6.19e-05 | ✅ |
 | `h_transformer_levels_rotary` | h-transformer-1d 0.1.9 | 8.94e-08 | 5.15e-05 | ✅ |
+| `infini` | infini-transformer-pytorch 0.2.1 | 1.79e-07 | 1.07e-04 | ✅ |
+| `infini` (2nd output) | infini-transformer-pytorch 0.2.1 | 1.55e-06 | 1.31e-03 | ✅ |
+| `infini` (3rd output) | infini-transformer-pytorch 0.2.1 | 3.81e-06 | 3.24e-03 | ✅ |
+| `infini_delta_learned` | infini-transformer-pytorch 0.2.1 | 1.19e-07 | 1.01e-04 | ✅ |
+| `infini_delta_learned` (2nd output) | infini-transformer-pytorch 0.2.1 | 9.54e-07 | 5.59e-04 | ✅ |
+| `infini_delta_learned` (3rd output) | infini-transformer-pytorch 0.2.1 | 3.81e-06 | 3.02e-03 | ✅ |
+| `infini_delta_rule` | infini-transformer-pytorch 0.2.1 | 1.19e-07 | 1.31e-04 | ✅ |
+| `infini_delta_rule` (2nd output) | infini-transformer-pytorch 0.2.1 | 1.91e-06 | 1.05e-03 | ✅ |
+| `infini_delta_rule` (3rd output) | infini-transformer-pytorch 0.2.1 | 3.81e-06 | 3.39e-03 | ✅ |
+| `infini_learned_update` | infini-transformer-pytorch 0.2.1 | 3.28e-07 | 1.03e-04 | ✅ |
+| `infini_learned_update` (2nd output) | infini-transformer-pytorch 0.2.1 | 9.83e-07 | 6.80e-04 | ✅ |
+| `infini_learned_update` (3rd output) | infini-transformer-pytorch 0.2.1 | 3.81e-06 | 2.87e-03 | ✅ |
 | `isab` | isab-pytorch 0.3.0 | 2.98e-08 | 1.59e-05 | ✅ |
 | `isab` (2nd output) | isab-pytorch 0.3.0 | 1.04e-07 | 3.41e-05 | ✅ |
 | `isab_external_latents` | isab-pytorch 0.3.0 | 2.98e-08 | 1.70e-05 | ✅ |
@@ -175,6 +192,11 @@ because both layers add their input back.
 | `nystrom` | nystrom-attention 0.0.14 | 1.79e-07 | 9.00e-05 | ✅ |
 | `nystrom_mask` | nystrom-attention 0.0.14 | 1.49e-07 | 7.11e-05 | ✅ |
 | `nystrom_no_residual` | nystrom-attention 0.0.14 | 3.65e-07 | 3.99e-05 | ✅ |
+| `perceiver_ar` | perceiver-ar-pytorch 0.0.10 | 1.19e-07 | 6.30e-05 | ✅ |
+| `perceiver_ar_partial_rotary` | perceiver-ar-pytorch 0.0.10 | 1.19e-07 | 4.44e-05 | ✅ |
+| `perceiver_cross` | perceiver-pytorch 0.11.0 | 7.45e-08 | 4.19e-05 | ✅ |
+| `perceiver_cross_inverted_qkv` | perceiver-pytorch 0.11.0 | 1.19e-07 | 4.60e-05 | ✅ |
+| `perceiver_self` | perceiver-pytorch 0.11.0 | 5.96e-08 | 4.55e-05 | ✅ |
 | `performer` | performer-pytorch 1.1.4 | 6.71e-08 | 4.94e-05 | ✅ |
 | `performer_causal` | performer-pytorch 1.1.4 | 1.49e-07 | 1.04e-04 | ✅ |
 | `rela` | rela-transformer 0.0.7 | 2.38e-07 | 1.04e-04 | ✅ |
@@ -197,6 +219,9 @@ because both layers add their input back.
 | `mha_head_scale` | x-transformers 2.32.5 | 7.45e-08 | 1.07e-04 | ✅ |
 | `mha_mem_kv` | x-transformers 2.32.5 | 8.94e-08 | 9.63e-05 | ✅ |
 | `mha_mem_kv_qk_norm_gqa` | x-transformers 2.32.5 | 5.96e-08 | 3.30e-05 | ✅ |
+| `mha_mla` | x-transformers 2.32.5 | 3.58e-07 | 2.11e-04 | ✅ |
+| `mha_mla_kv_qk_norm_mem` | x-transformers 2.32.5 | 4.17e-07 | 1.49e-04 | ✅ |
+| `mha_mla_two_rope_heads` | x-transformers 2.32.5 | 2.38e-07 | 1.29e-04 | ✅ |
 | `mha_output_gate` | x-transformers 2.32.5 | 3.73e-08 | 2.68e-05 | ✅ |
 | `mha_pre_talking_heads_gqa` | x-transformers 2.32.5 | 1.49e-07 | 8.43e-05 | ✅ |
 | `mha_qk_norm` | x-transformers 2.32.5 | 2.38e-07 | 1.26e-04 | ✅ |
@@ -222,7 +247,11 @@ case runs with `Stabilizer::PerSequence` so it matches PyTorch exactly.
 - linear attention matches its quadratic form (non-causal and causal);
 - FAVOR+ error goes down as more random features are added, and its features are orthogonal;
 - the Moore–Penrose iteration inverts a well-conditioned matrix;
-- every causal module passes a "changing future tokens doesn't change past outputs" check;
+- every causal module passes a "changing future tokens doesn't change past outputs" check
+  (Infini-attention also across segments, Perceiver AR with a fixed prefix);
+- Perceiver cross-attention (all four queries-as-kv / inverted combinations) and Perceiver AR
+  ignore masked context / prefix tokens;
+- Infini-attention run in two calls with the memory passed along equals one call;
 - for every module with masks (including ISAB and bidirectional cross-attention), changing masked
   tokens doesn't change the outputs at kept positions.
 
@@ -238,5 +267,5 @@ Next batches from lucidrains:
   attention, sparse top-k, gated/residual attention, attention-on-attention
 - **Sparse / routing:** Reformer (LSH), Routing Transformer, Sinkhorn, BigBird / block-sparse
 - **Vision:** ViT, axial attention, halo attention, Cross-ViT
-- **Others:** Perceiver (latent cross-attn), Memorizing Transformers (kNN memory), Flash-style
+- **Others:** Memorizing Transformers (kNN memory), Block-Recurrent Transformer, Flash-style
   kernels on CUDA/Metal

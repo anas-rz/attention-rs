@@ -23,3 +23,6 @@ long-short-transformer==0.0.5
 h-transformer-1d==0.1.9
 agent-attention-pytorch==0.1.7
 taylor-series-linear-attention==0.2.0
+infini-transformer-pytorch==0.2.1
+perceiver-pytorch==0.11.0
+perceiver-ar-pytorch==0.0.10

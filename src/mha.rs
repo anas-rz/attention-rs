@@ -20,6 +20,9 @@
 //! * learned per-head attention sinks (`head_learned_sink`, as in gpt-oss)
 //! * T5 relative position bias and dynamic position bias (`rel_pos`, loaded from `rel_pos.*`)
 //! * talking-heads attention (`pre_talking_heads`, `post_talking_heads`, Shazeer et al. 2020)
+//! * multi-latent attention (`latent_q`, `latent_kv`, `latent_rope_subheads`, DeepSeek-V2): q and
+//!   k/v are projected from low-rank latents; with decoupled RoPE, the last key heads come straight
+//!   from the input and only those heads (of q and k) are rotated
 
 use candle_core::{D, Result, Tensor};
 use candle_nn::{Init, Linear, Module, VarBuilder, linear_no_bias};
@@ -106,6 +109,15 @@ pub struct AttentionConfig {
     pub output_gate: bool,
     /// A learned per-head sink logit that absorbs attention mass (it has no value).
     pub head_learned_sink: bool,
+    /// Multi-latent attention: queries come from a `dim_latent_q` latent (`to_latent_q`).
+    pub dim_latent_q: Option<usize>,
+    /// Multi-latent attention: keys and values come from a shared `dim_latent_kv` latent
+    /// (`to_latent_kv`).
+    pub dim_latent_kv: Option<usize>,
+    /// Decoupled RoPE: this many key heads are projected from the input (`to_rotateable_k`) instead
+    /// of the latent, and rotary is applied only to the last this-many heads of q and k.
+    /// Requires `dim_latent_kv` and `kv_heads == heads`.
+    pub latent_rope_subheads: Option<usize>,
 }
 
 impl AttentionConfig {
@@ -135,6 +147,9 @@ impl AttentionConfig {
             gate_values: false,
             output_gate: false,
             head_learned_sink: false,
+            dim_latent_q: None,
+            dim_latent_kv: None,
+            latent_rope_subheads: None,
         }
     }
     pub fn causal(mut self, causal: bool) -> Self {
@@ -220,6 +235,18 @@ impl AttentionConfig {
     }
     pub fn head_learned_sink(mut self, on: bool) -> Self {
         self.head_learned_sink = on;
+        self
+    }
+    pub fn latent_q(mut self, dim_latent: usize) -> Self {
+        self.dim_latent_q = Some(dim_latent);
+        self
+    }
+    pub fn latent_kv(mut self, dim_latent: usize) -> Self {
+        self.dim_latent_kv = Some(dim_latent);
+        self
+    }
+    pub fn latent_rope_subheads(mut self, n: usize) -> Self {
+        self.latent_rope_subheads = Some(n);
         self
     }
 }
@@ -370,6 +397,9 @@ pub struct Attention {
     to_k: Linear,
     to_v: Linear,
     to_out: Linear,
+    to_latent_q: Option<Linear>,
+    to_latent_kv: Option<Linear>,
+    to_rotateable_k: Option<Linear>,
     rotary: Option<RotaryEmbedding>,
     /// `(qk_norm_q_scale, qk_norm_k_scale)`, each `(heads | kv_heads, 1, dim_head)`.
     qk_norm_scales: Option<(Tensor, Tensor)>,
@@ -399,6 +429,35 @@ impl Attention {
         let dim_ctx = cfg.dim_context.unwrap_or(cfg.dim);
         let inner = cfg.heads * cfg.dim_head;
         let kv_inner = kv_heads * cfg.dim_head;
+        let rope_subheads = cfg.latent_rope_subheads.unwrap_or(0);
+        if cfg.latent_rope_subheads.is_some() {
+            assert!(
+                cfg.dim_latent_kv.is_some(),
+                "latent_rope_subheads requires latent_kv"
+            );
+            assert!(
+                0 < rope_subheads && rope_subheads < kv_heads,
+                "latent_rope_subheads must be in 1..kv_heads"
+            );
+            assert!(
+                kv_heads == cfg.heads,
+                "decoupled RoPE is not supported with grouped-query attention"
+            );
+        }
+        let to_latent_q = cfg
+            .dim_latent_q
+            .map(|d| linear_no_bias(cfg.dim, d, vb.pp("to_latent_q")))
+            .transpose()?;
+        let to_latent_kv = cfg
+            .dim_latent_kv
+            .map(|d| linear_no_bias(dim_ctx, d, vb.pp("to_latent_kv")))
+            .transpose()?;
+        let to_rotateable_k = cfg
+            .latent_rope_subheads
+            .map(|s| linear_no_bias(dim_ctx, cfg.dim_head * s, vb.pp("to_rotateable_k")))
+            .transpose()?;
+        let q_in = cfg.dim_latent_q.unwrap_or(cfg.dim);
+        let kv_in = cfg.dim_latent_kv.unwrap_or(dim_ctx);
         let rotary = cfg
             .rotary
             .then(|| {
@@ -508,9 +567,16 @@ impl Attention {
             })
             .transpose()?;
         Ok(Self {
-            to_q: linear_no_bias(cfg.dim, inner, vb.pp("to_q"))?,
-            to_k: linear_no_bias(dim_ctx, kv_inner, vb.pp("to_k"))?,
-            to_v: linear_no_bias(dim_ctx, kv_inner, vb.pp("to_v"))?,
+            to_q: linear_no_bias(q_in, inner, vb.pp("to_q"))?,
+            to_k: linear_no_bias(
+                kv_in,
+                (kv_heads - rope_subheads) * cfg.dim_head,
+                vb.pp("to_k"),
+            )?,
+            to_v: linear_no_bias(kv_in, kv_inner, vb.pp("to_v"))?,
+            to_latent_q,
+            to_latent_kv,
+            to_rotateable_k,
             to_out: linear_no_bias(inner, cfg.dim, vb.pp("to_out"))?,
             kv_heads,
             rotary,
@@ -546,9 +612,26 @@ impl Attention {
         mask: Option<&Tensor>,
     ) -> Result<Tensor> {
         let kv_input = context.unwrap_or(x);
-        let mut q = split_heads(&self.to_q.forward(x)?, self.cfg.heads)?;
-        let mut k = split_heads(&self.to_k.forward(kv_input)?, self.kv_heads)?;
-        let v = split_heads(&self.to_v.forward(kv_input)?, self.kv_heads)?;
+        let q_input = match &self.to_latent_q {
+            Some(l) => l.forward(x)?,
+            None => x.clone(),
+        };
+        let latent_kv = match &self.to_latent_kv {
+            Some(l) => l.forward(kv_input)?,
+            None => kv_input.clone(),
+        };
+        let rope_subheads = self.cfg.latent_rope_subheads.unwrap_or(0);
+        let mut q = split_heads(&self.to_q.forward(&q_input)?, self.cfg.heads)?;
+        let mut k = split_heads(
+            &self.to_k.forward(&latent_kv)?,
+            self.kv_heads - rope_subheads,
+        )?;
+        if let Some(rk) = &self.to_rotateable_k {
+            // Decoupled RoPE: the last key heads come straight from the input.
+            let sub = split_heads(&rk.forward(kv_input)?, rope_subheads)?;
+            k = Tensor::cat(&[&k, &sub], 1)?;
+        }
+        let v = split_heads(&self.to_v.forward(&latent_kv)?, self.kv_heads)?;
 
         // QK-norm happens before rotary, as in x-transformers.
         if self.cfg.qk_norm {
@@ -563,7 +646,19 @@ impl Attention {
         let (q, k) = match &self.rotary {
             Some(rot) => {
                 let (i, j) = (q.dim(2)?, k.dim(2)?);
-                (rot.rotate(&q, j.saturating_sub(i))?, rot.rotate(&k, 0)?)
+                let q_offset = j.saturating_sub(i);
+                if rope_subheads > 0 {
+                    // Only the last `rope_subheads` heads are rotated.
+                    let h = self.cfg.heads;
+                    let rest = h - rope_subheads;
+                    let part = |t: &Tensor, offset: usize| -> Result<Tensor> {
+                        let rotated = rot.rotate(&t.narrow(1, rest, rope_subheads)?, offset)?;
+                        Tensor::cat(&[&t.narrow(1, 0, rest)?, &rotated], 1)
+                    };
+                    (part(&q, q_offset)?, part(&k, 0)?)
+                } else {
+                    (rot.rotate(&q, q_offset)?, rot.rotate(&k, 0)?)
+                }
             }
             None => (q, k),
         };

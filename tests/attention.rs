@@ -321,12 +321,39 @@ fn causal_modules_do_not_leak_future() -> Result<()> {
                 "taylor",
                 Box::new(TaylorSeriesLinearAttn::new(causal_taylor(dim), mk())?),
             ),
+            (
+                "mha+mla",
+                Box::new(Attention::new(mla_config(dim).causal(true), mk())?),
+            ),
+            (
+                "infini",
+                Box::new(InfiniAttention::new(dim, 4, 8, true, true, mk())?),
+            ),
         ]
     };
     for (name, m) in cases {
         assert_causal(|x| m.forward(x, None), b, n, dim).map_err(|e| e.context(name))?;
     }
+
+    // Infini-attention across segments: memory only flows forward.
+    let infini = InfiniAttention::new(dim, 4, 8, true, true, vb().1)?;
+    assert_causal(|x| Ok(infini.forward_segments(x, 5, None)?.0), b, n, dim)
+        .map_err(|e| e.context("infini segments"))?;
+
+    // Perceiver AR: queries after a fixed prefix.
+    let prefix = randn(&mut Rng::new(3), &[b, 10, dim])?;
+    let par = CausalPrefixAttention::new(dim, 4, 32, Some(32), vb().1)?;
+    assert_causal(|x| par.forward(x, &prefix, None), b, n, dim)
+        .map_err(|e| e.context("perceiver_ar"))?;
     Ok(())
+}
+
+fn mla_config(dim: usize) -> AttentionConfig {
+    AttentionConfig::new(dim, 4, 8)
+        .rotary(true)
+        .latent_q(16)
+        .latent_kv(12)
+        .latent_rope_subheads(1)
 }
 
 #[test]
@@ -507,6 +534,11 @@ fn masked_tokens_do_not_affect_kept_positions() -> Result<()> {
                 mk(),
             )?),
         ),
+        ("mha+mla", Box::new(Attention::new(mla_config(dim), mk())?)),
+        (
+            "perceiver",
+            Box::new(PerceiverAttention::new(dim, None, 4, 8, false, true, mk())?),
+        ),
     ];
     for (name, m) in cases {
         let y1 = m.forward(&x, Some(&mask))?.narrow(1, 0, keep)?;
@@ -636,5 +668,72 @@ fn causal_taylor_matches_noncausal_on_prefixes() -> Result<()> {
         let diff = max_abs_diff(&full.narrow(1, t, 1)?, &prefix)?;
         assert!(diff < 1e-5, "position {t}: {diff}");
     }
+    Ok(())
+}
+
+/// Masked context tokens (Perceiver cross-attention) and masked prefix tokens (Perceiver AR) must not
+/// change any output.
+#[test]
+fn perceiver_context_masks_hide_tokens() -> Result<()> {
+    let (b, n, j, keep, dim, ctx_dim) = (2, 6, 20, 14, 32, 24);
+    let mut rng = Rng::new(17);
+    let x = randn(&mut rng, &[b, n, dim])?;
+    let mask = padding_mask(b, j, keep)?;
+    let replace_tail = |t: &Tensor, rng: &mut Rng| -> Result<Tensor> {
+        let d = t.dim(2)?;
+        let noise = randn(rng, &[b, j - keep, d])?;
+        Tensor::cat(&[&t.narrow(1, 0, keep)?, &noise], 1)
+    };
+
+    for (qckv, inverted) in [(false, false), (false, true), (true, false), (true, true)] {
+        let cd = if qckv { dim } else { ctx_dim };
+        let attn = PerceiverAttention::new(dim, Some(cd), 2, 16, qckv, true, vb().1)?;
+        let ctx = randn(&mut rng, &[b, j, cd])?;
+        let ctx2 = replace_tail(&ctx, &mut rng)?;
+        let y1 = attn.forward_with_context(&x, Some(&ctx), Some(&mask), inverted)?;
+        let y2 = attn.forward_with_context(&x, Some(&ctx2), Some(&mask), inverted)?;
+        let diff = max_abs_diff(&y1, &y2)?;
+        assert!(
+            diff < 1e-5,
+            "perceiver qckv={qckv} inverted={inverted}: {diff}"
+        );
+    }
+
+    let par = CausalPrefixAttention::new(dim, 2, 64, Some(32), vb().1)?;
+    let prefix = randn(&mut rng, &[b, j, dim])?;
+    let prefix2 = replace_tail(&prefix, &mut rng)?;
+    let y1 = par.forward(&x, &prefix, Some(&mask))?;
+    let y2 = par.forward(&x, &prefix2, Some(&mask))?;
+    let diff = max_abs_diff(&y1, &y2)?;
+    assert!(
+        diff < 1e-5,
+        "perceiver_ar: masked prefix changed outputs by {diff}"
+    );
+    Ok(())
+}
+
+/// Running Infini-attention in two calls, passing the memory along, must equal one call.
+#[test]
+fn infini_memory_carries_across_calls() -> Result<()> {
+    let (b, n, dim, seg) = (2, 20, 32, 4);
+    let (mut vm, vb) = vb();
+    let attn = InfiniAttention::new(dim, 4, 8, true, true, vb)?;
+    // Spread the head gates so the memory actually contributes.
+    let gates = Tensor::new(&[-2f32, -0.5, 0.5, 2.0], &DEV)?;
+    vm.set_one("fastweight_mem.head_gates", gates)?;
+    let x = randn(&mut Rng::new(23), &[b, n, dim])?;
+
+    let (full, full_mem) = attn.forward_segments(&x, seg, None)?;
+    let (first, mem) = attn.forward_segments(&x.narrow(1, 0, 12)?, seg, None)?;
+    let (rest, rest_mem) = attn.forward_segments(&x.narrow(1, 12, n - 12)?, seg, mem.as_ref())?;
+    let split = Tensor::cat(&[&first, &rest], 1)?;
+    assert!(max_abs_diff(&full, &split)? < 1e-5);
+    let (a, c) = (full_mem.unwrap(), rest_mem.unwrap());
+    assert!(max_abs_diff(&a.kv, &c.kv)? < 1e-4);
+    assert!(max_abs_diff(&a.norm, &c.norm)? < 1e-4);
+
+    // The memory must matter: without it the later segments change.
+    let (no_mem, _) = attn.forward_segments(&x.narrow(1, 12, n - 12)?, seg, None)?;
+    assert!(max_abs_diff(&rest.narrow(1, 0, seg)?, &no_mem.narrow(1, 0, seg)?)? > 1e-3);
     Ok(())
 }

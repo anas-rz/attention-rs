@@ -62,7 +62,7 @@ drives `x_transformers.Attention`. The flag names are x-transformers' constructo
 | | Partial-head / q-k-v-o RoPE | `rotate_num_heads`, `qkvo_rope` | RoPE on a subset of heads; rotate v and o too | 🟢 |
 | | xPos rotary | `RotaryEmbedding(use_xpos=True)` | Length-extrapolating scaled RoPE | 🟢 |
 | | RoPE interpolation / NTK rescale | `interpolation_factor`, `base_rescale_factor` | Context-length extension | 🟢 |
-| | Multi-latent attention (DeepSeek MLA) | `use_latent_q`, `use_latent_kv`, `dim_latent_*`, `latent_rope_subheads` | Low-rank compressed q / kv with decoupled RoPE | 🟡 |
+| ✅ | Multi-latent attention (DeepSeek MLA) | `use_latent_q`, `use_latent_kv`, `dim_latent_*`, `latent_rope_subheads` | Low-rank compressed q / kv with decoupled RoPE | 🟡 |
 | | Hybrid attention + RNN | `hybrid_module`, `hybrid_learned_mix` | Run a recurrent module alongside attention and mix | 🟡 |
 | | Attention pooling | `AttentionPool` | Learned-query pooling over a sequence | 🟢 |
 | | Shift tokens | `ShiftTokens` | Token shifting before attention | 🟢 |
@@ -113,7 +113,7 @@ drives `x_transformers.Attention`. The flag names are x-transformers' constructo
 | | Block-Recurrent Transformer | `block-recurrent-transformer-pytorch` | Recurrent state updated per block with attention | 🔴 |
 | | Recurrent Memory Transformer | `recurrent-memory-transformer-pytorch` | Memory tokens carried between segments | 🟡 |
 | | Memformer | `memformer` | Memory-augmented encoder–decoder | 🔴 |
-| | Infini-attention | `infini-transformer-pytorch` | Compressive memory via linear attention + local softmax | 🟡 |
+| ✅ | Infini-attention | `infini-transformer-pytorch` | Compressive memory via linear attention + local softmax | 🟡 |
 | | Titans neural memory | `titans-pytorch` | Test-time-learned memory module | 🔴 |
 | | Expire-Span | `learning-to-expire-pytorch` | Learns which memories to keep | 🟡 |
 | | Feedback Transformer | `feedback-transformer-pytorch` | Higher layers feed back into memory | 🔴 |
@@ -134,8 +134,8 @@ drives `x_transformers.Attention`. The flag names are x-transformers' constructo
 
 | | Name | Repo | What it is | Effort |
 |---|---|---|---|---|
-| | Perceiver | `perceiver-pytorch` | Latent array cross-attends to inputs, then self-attends | 🟡 |
-| | Perceiver AR | `perceiver-ar-pytorch` | Causal Perceiver for long-context generation | 🟡 |
+| ✅ | Perceiver | `perceiver-pytorch` | Latent array cross-attends to inputs, then self-attends | 🟡 |
+| ✅ | Perceiver AR | `perceiver-ar-pytorch` | Causal Perceiver for long-context generation | 🟡 |
 | ✅ | Set Transformer (ISAB) | `isab-pytorch` | Induced set attention with inducing points | 🟢 |
 | | Slot attention | `slot-attention` | Iterative competitive attention into slots | 🟡 |
 | ✅ | Bidirectional cross-attention | `bidirectional-cross-attention` | Update source and target in one step | 🟢 |
@@ -218,7 +218,7 @@ drives `x_transformers.Attention`. The flag names are x-transformers' constructo
 2. **Simple standalone types:** Fastformer, memory-compressed, ReLA, axial, ISAB, bidirectional
    cross-attention, Segformer, TimeSformer/STAM.
 3. **Medium efficient types:** FLASH/GAU, Long-Short, H-Transformer-1D, Agent, Taylor linear,
-   Infini-attention, Perceiver / Perceiver AR, multi-latent attention.
+   Infini-attention, Perceiver / Perceiver AR, multi-latent attention. (Done.)
 4. **Large ones:** Reformer, Routing, Sinkhorn, Native Sparse Attention, Memorizing Transformers,
    Block-Recurrent, IPA / AlphaFold2 attention.
 
