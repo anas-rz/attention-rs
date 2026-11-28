@@ -152,9 +152,8 @@ fn apply_xt_options(mut cfg: AttentionConfig, fx: &Fixture) -> AttentionConfig {
 /// return a second tensor, compared against the fixture's `output2`.
 fn run(fx: &Fixture) -> Result<Vec<Tensor>> {
     match fx.cfg["module"].as_str().expect("module") {
-        "isab" | "bidirectional" | "segformer" | "timesformer" | "agent" | "infini" => {
-            run_multi(fx)
-        }
+        "isab" | "bidirectional" | "segformer" | "timesformer" | "agent" | "infini"
+        | "block_recurrent" => run_multi(fx),
         _ => {
             let out = run_one(fx)?;
             // Residual modules are compared as `out - x` so the residual can't hide errors.
@@ -225,6 +224,22 @@ fn run_multi(fx: &Fixture) -> Result<Vec<Tensor>> {
             let (out, mem) = attn.forward_segments(x, fx.usize("segment_len"), None)?;
             let mem = mem.expect("at least one segment");
             Ok(vec![out, mem.kv, mem.norm])
+        }
+        "block_recurrent" => {
+            let mut cfg = BlockRecurrentConfig::new(
+                dim,
+                heads,
+                fx.usize("dim_head"),
+                fx.usize("block_width"),
+                fx.usize("num_state_vectors"),
+            );
+            cfg.qk_rmsnorm = fx.bool("qk_rmsnorm");
+            cfg.xpos_scale_base = fx.usize("xpos_scale_base") as f64;
+            let attn = BlockRecurrentAttention::new(cfg, vb)?;
+            let (out, mem, states) = attn.forward_blocks(x, None, None)?;
+            let mut outs = vec![out, mem.expect("at least one full block")];
+            outs.extend(states);
+            Ok(outs)
         }
         "segformer" => {
             let attn = EfficientSelfAttention::new(dim, heads, fx.usize("reduction_ratio"), vb)?;
@@ -673,6 +688,9 @@ parity_tests!(
     nsa_per_head_padded,
     nsa_causal_per_head_padded,
     nsa_causal_no_selection,
+    block_recurrent,
+    block_recurrent_xpos_no_qk_norm,
+    block_recurrent_plain_xl,
 );
 
 /// Every fixture on disk must have a test, so new Python cases can't be silently skipped.

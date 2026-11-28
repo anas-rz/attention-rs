@@ -55,6 +55,7 @@ optional `(batch, seq)` `u8` key mask (`1` = keep). Parameter names follow lucid
 | `routing::RoutingAttention` (k-means routed clusters, shared-QK, local heads) | Roy '20 | `routing-transformer` | ✅* | ✅ |
 | `reformer::LshSelfAttention` (multi-round LSH, memory kv, exact path for short inputs) | Kitaev '20 | `reformer-pytorch` | ✅* | ✅ |
 | `nsa::SparseAttention` (compressed + selected + sliding-window branches, GQA, diff top-k) | Yuan '25 | `native-sparse-attention-pytorch` | ✅ | — |
+| `block_recurrent::BlockRecurrentAttention` (XL memory + recurrent state vectors, xPos, shared kv head) | Hutchins '22 | `block-recurrent-transformer-pytorch` | ✅ | — |
 
 \* Causal masking applies inside clusters/chunks, but which cluster or chunk a token lands in depends on
 the whole sequence, so these are not strictly causal (see "Content-based routing" below).
@@ -130,6 +131,9 @@ These match PyTorch exactly, including properties of the original designs worth 
 - **Sinkhorn, causal masks with `n_top_buckets != 2`:** the PyTorch key mask always pads two null
   buckets, so it lines up with the keys only for `n_top_buckets = 2`. Here it pads `n_top_buckets`.
   The masked causal parity case uses 2.
+- **Block-Recurrent, QK RMSNorm scale:** block-recurrent-transformer-pytorch sets
+  `qk_rmsnorm_scale = 8`, but its `Attend` recomputes the scale as `dim_head^-0.5`, so the 8 is never
+  used. The port follows what actually runs (`dim_head^-0.5`), so trained checkpoints behave the same.
 - **Local attention, non-multiple lengths:** keys in the autopadded tail are always masked;
   local-attention only masks them when a key mask is passed.
 
@@ -137,10 +141,10 @@ These match PyTorch exactly, including properties of the original designs worth 
 
 `cargo test` runs two suites.
 
-**Parity with PyTorch** ([tests/parity.rs](tests/parity.rs)): 105 fixtures generated from the
+**Parity with PyTorch** ([tests/parity.rs](tests/parity.rs)): 108 fixtures generated from the
 lucidrains packages. Each one loads the PyTorch weights into the Rust module, runs the same inputs,
-and requires `max |rust - torch| <= 1e-5 + 1e-4 * max |torch|`. The observed differences are 1e-7 or
-less. The cases cover masks, causal mode, GQA/MQA, rotary, ALiBi, cross-attention, shared kv, landmark
+and requires `max |rust - torch| <= 1e-5 + 1e-4 * max |torch|`. The observed differences are about 1e-7
+relative to the output scale. The cases cover masks, causal mode, GQA/MQA, rotary, ALiBi, cross-attention, shared kv, landmark
 padding, exact vs. whole-window local attention, and each x-transformers option. Cases for
 options that start at identity/zero values (talking heads, gates, scales, sinks) perturb those
 parameters first, so the test can't pass just because the feature is a no-op.
@@ -164,8 +168,9 @@ To add a case, add it to `CASES` in [parity/generate.py](parity/generate.py) and
 ### Parity test log
 
 Last run: 2026-11-27, torch 2.14.0+cpu, f32 on CPU, batch 2, `dim = 32`, 4 heads × 8 dims (unless a case
-says otherwise). Tolerance is `1e-5 + 1e-4 · max|torch|`. Result: **105 / 105 cases pass**
-(120 outputs compared), worst difference 3.8e-06. GAU and FLASH cases compare `out − x`,
+says otherwise). Tolerance is `1e-5 + 1e-4 · max|torch|`. Result: **108 / 108 cases pass**
+(128 outputs compared), worst difference 1.9e-05 (on block-recurrent states of magnitude ~23, i.e. ~1e-6
+relative). GAU and FLASH cases compare `out − x`,
 because both layers add their input back.
 
 | Case | Reference | max \|rust − torch\| | Tolerance | Result |
@@ -188,6 +193,14 @@ because both layers add their input back.
 | `bidirectional` (2nd output) | bidirectional-cross-attention 0.1.0 | 1.19e-07 | 5.90e-05 | ✅ |
 | `bidirectional_talking_prenorm` | bidirectional-cross-attention 0.1.0 | 4.77e-07 | 2.37e-04 | ✅ |
 | `bidirectional_talking_prenorm` (2nd output) | bidirectional-cross-attention 0.1.0 | 7.15e-07 | 2.47e-04 | ✅ |
+| `block_recurrent` | block-recurrent-transformer-pytorch 0.4.4 | 5.96e-07 | 2.58e-04 | ✅ |
+| `block_recurrent` (2nd output) | block-recurrent-transformer-pytorch 0.4.4 | 4.77e-07 | 1.66e-04 | ✅ |
+| `block_recurrent` (3rd output) | block-recurrent-transformer-pytorch 0.4.4 | 3.81e-06 | 1.63e-03 | ✅ |
+| `block_recurrent_plain_xl` | block-recurrent-transformer-pytorch 0.4.4 | 2.38e-07 | 9.13e-05 | ✅ |
+| `block_recurrent_plain_xl` (2nd output) | block-recurrent-transformer-pytorch 0.4.4 | 2.98e-07 | 1.77e-04 | ✅ |
+| `block_recurrent_xpos_no_qk_norm` | block-recurrent-transformer-pytorch 0.4.4 | 3.81e-06 | 4.27e-04 | ✅ |
+| `block_recurrent_xpos_no_qk_norm` (2nd output) | block-recurrent-transformer-pytorch 0.4.4 | 4.77e-07 | 2.32e-04 | ✅ |
+| `block_recurrent_xpos_no_qk_norm` (3rd output) | block-recurrent-transformer-pytorch 0.4.4 | 1.91e-05 | 2.33e-03 | ✅ |
 | `fastformer` | fast-transformer-pytorch 0.0.4 | 3.58e-07 | 2.45e-04 | ✅ |
 | `fastformer_rotary` | fast-transformer-pytorch 0.0.4 | 3.58e-07 | 2.84e-04 | ✅ |
 | `h_transformer` | h-transformer-1d 0.1.9 | 5.96e-08 | 6.19e-05 | ✅ |
@@ -308,7 +321,8 @@ case runs with `Stabilizer::PerSequence` so it matches PyTorch exactly.
   (Infini-attention also across segments, Perceiver AR with a fixed prefix);
 - Perceiver cross-attention (all four queries-as-kv / inverted combinations) and Perceiver AR
   ignore masked context / prefix tokens;
-- Infini-attention run in two calls with the memory passed along equals one call;
+- Infini-attention and block-recurrent attention run in two calls, with their memory/state passed
+  along, equal one call;
 - for every module with masks (including ISAB and bidirectional cross-attention), changing masked
   tokens doesn't change the outputs at kept positions (except the content-routed modules, see above);
 
@@ -324,5 +338,5 @@ Next batches from lucidrains:
   attention, sparse top-k, gated/residual attention, attention-on-attention
 - **Sparse:** BigBird / block-sparse
 - **Vision:** ViT, axial attention, halo attention, Cross-ViT
-- **Others:** Memorizing Transformers (kNN memory), Block-Recurrent
-  Transformer, Flash-style kernels on CUDA/Metal
+- **Others:** Memorizing Transformers (kNN memory), AlphaFold2 attention, Flash-style kernels on
+  CUDA/Metal

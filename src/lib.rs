@@ -33,10 +33,12 @@
 //! | [`routing::RoutingAttention`] | Roy 2020 | `routing-transformer` |
 //! | [`reformer::LshSelfAttention`] | Kitaev 2020 | `reformer-pytorch` |
 //! | [`nsa::SparseAttention`] | Yuan 2025 (DeepSeek NSA) | `native-sparse-attention-pytorch` |
+//! | [`block_recurrent::BlockRecurrentAttention`] | Hutchins 2022 | `block-recurrent-transformer-pytorch` |
 
 pub mod agent;
 pub mod axial;
 pub mod bidirectional;
+pub mod block_recurrent;
 pub mod fastformer;
 pub mod flash;
 pub mod h_transformer;
@@ -77,6 +79,7 @@ pub mod prelude {
     pub use crate::agent::AgentSelfAttention;
     pub use crate::axial::AxialAttention;
     pub use crate::bidirectional::BidirectionalCrossAttention;
+    pub use crate::block_recurrent::{BlockRecurrentAttention, BlockRecurrentConfig};
     pub use crate::fastformer::Fastformer;
     pub use crate::flash::{Flash, FlashConfig, FlashNorm, Gau};
     pub use crate::h_transformer::HAttention1D;

@@ -110,7 +110,7 @@ drives `x_transformers.Attention`. The flag names are x-transformers' constructo
 | | Transformer-XL memory | `x-transformers` (`mem`), `memory-transformer-xl` | Cached segment memory; attention-updated memory variant | 🟡 |
 | | Compressive Transformer | `compressive-transformer-pytorch` | Old memories compressed rather than discarded | 🟡 |
 | | Memorizing Transformers | `memorizing-transformers-pytorch` | kNN retrieval over an external memory | 🔴 |
-| | Block-Recurrent Transformer | `block-recurrent-transformer-pytorch` | Recurrent state updated per block with attention | 🔴 |
+| ✅ | Block-Recurrent Transformer | `block-recurrent-transformer-pytorch` | Recurrent state updated per block with attention | 🔴 |
 | | Recurrent Memory Transformer | `recurrent-memory-transformer-pytorch` | Memory tokens carried between segments | 🟡 |
 | | Memformer | `memformer` | Memory-augmented encoder–decoder | 🔴 |
 | ✅ | Infini-attention | `infini-transformer-pytorch` | Compressive memory via linear attention + local softmax | 🟡 |
@@ -220,6 +220,6 @@ drives `x_transformers.Attention`. The flag names are x-transformers' constructo
 3. **Medium efficient types:** FLASH/GAU, Long-Short, H-Transformer-1D, Agent, Taylor linear,
    Infini-attention, Perceiver / Perceiver AR, multi-latent attention. (Done.)
 4. **Large ones:** Reformer, Routing, Sinkhorn, Native Sparse Attention (done), Memorizing Transformers,
-   Block-Recurrent, IPA / AlphaFold2 attention.
+   Block-Recurrent (done), IPA / AlphaFold2 attention.
 
 For each one, follow [WORKFLOW.md](WORKFLOW.md).

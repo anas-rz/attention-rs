@@ -509,6 +509,41 @@ def nsa(cfg):
     return m, lambda m, x, *_: m(x)
 
 
+def block_recurrent(cfg):
+    import block_recurrent_transformer_pytorch.block_recurrent_transformer_pytorch as brt
+
+    w = cfg["block_width"]
+    m = brt.AttentionBlock(
+        cfg["dim"], block_width=w, dim_head=cfg["dim_head"], heads=cfg["heads"],
+        qk_rmsnorm=cfg["qk_rmsnorm"], num_state_vectors=cfg["num_state_vectors"],
+    )
+    perturb_extras(m)  # LayerNorm gammas and QK-norm scales start at one
+    rotary = brt.RotaryEmbedding(cfg["dim_head"], width=2 * w, scale_base=cfg["xpos_scale_base"])
+    mem_manager = brt.MemoryManager(cfg["dim_head"], layers=1, mem_lengths=w)
+
+    def fwd(m, x, *_):
+        # BlockRecurrentTransformer's loop, for this single layer.
+        attn_mask = ~torch.ones((w, w), dtype=torch.bool).triu(1)
+        pos, xpos_scale = rotary()
+        xl, states, outs = [], None, []
+        for block in x.split(w, dim=1):
+            if m.is_recurrent_layer:
+                m.state_container.set_next_read_state(states)
+            out, mems, new_states = m(
+                block, rotary_pos_emb=pos, xpos_scale=xpos_scale, attn_mask=attn_mask,
+                xl_memories=xl[0] if xl else None,
+            )
+            outs.append(out)
+            if new_states is not None:
+                states = new_states
+            if block.shape[1] == w:
+                xl = mem_manager(xl, [mems])
+        result = (torch.cat(outs, dim=1), xl[0])
+        return result + ((states,) if states is not None else ())
+
+    return m, fwd
+
+
 BUILDERS = {
     "mha": x_transformers_attention,
     "memory_efficient": memory_efficient,
@@ -538,6 +573,7 @@ BUILDERS = {
     "routing": routing,
     "reformer": reformer,
     "nsa": nsa,
+    "block_recurrent": block_recurrent,
 }
 
 # ---------------------------------------------------------------------------- cases
@@ -688,6 +724,11 @@ CASES = {
     "nsa_per_head_padded": dict(module="nsa", n=30, masked_tail=0, causal=False, kv_heads=2, sliding_window_size=10, compress_block_size=4, compress_block_sliding_stride=2, selection_block_size=8, num_selected_blocks=3, share_selected_kv=False, **H),
     "nsa_causal_per_head_padded": dict(module="nsa", n=30, masked_tail=0, causal=True, kv_heads=2, sliding_window_size=10, compress_block_size=4, compress_block_sliding_stride=4, selection_block_size=8, num_selected_blocks=2, share_selected_kv=False, **H),
     "nsa_causal_no_selection": dict(module="nsa", n=24, masked_tail=0, causal=True, sliding_window_size=8, compress_block_size=4, compress_block_sliding_stride=4, selection_block_size=8, num_selected_blocks=0, **H),
+    # block-recurrent-transformer-pytorch AttentionBlock, driven block by block like BlockRecurrentTransformer
+    # (outputs: block outputs, final XL memories, final states)
+    "block_recurrent": dict(module="block_recurrent", n=20, masked_tail=0, block_width=8, num_state_vectors=4, qk_rmsnorm=True, xpos_scale_base=512, **H),
+    "block_recurrent_xpos_no_qk_norm": dict(module="block_recurrent", n=16, masked_tail=0, block_width=4, num_state_vectors=3, qk_rmsnorm=False, xpos_scale_base=8, **H),
+    "block_recurrent_plain_xl": dict(module="block_recurrent", n=24, masked_tail=0, block_width=8, num_state_vectors=0, qk_rmsnorm=False, xpos_scale_base=16, **H),
 }
 
 

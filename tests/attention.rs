@@ -378,6 +378,20 @@ fn causal_modules_do_not_leak_future() -> Result<()> {
                 )?),
             ),
             (
+                "block_recurrent (states)",
+                Box::new(BlockRecurrentAttention::new(
+                    BlockRecurrentConfig::new(dim, 4, 8, 6, 3),
+                    mk(),
+                )?),
+            ),
+            (
+                "block_recurrent (plain XL)",
+                Box::new(BlockRecurrentAttention::new(
+                    BlockRecurrentConfig::new(dim, 4, 8, 5, 0),
+                    mk(),
+                )?),
+            ),
+            (
                 "sinkhorn+simple_sort+local_heads",
                 Box::new(SinkhornSelfAttention::new(
                     causal_sinkhorn(dim, n, true),
@@ -799,5 +813,25 @@ fn infini_memory_carries_across_calls() -> Result<()> {
     // The memory must matter: without it the later segments change.
     let (no_mem, _) = attn.forward_segments(&x.narrow(1, 12, n - 12)?, seg, None)?;
     assert!(max_abs_diff(&rest.narrow(1, 0, seg)?, &no_mem.narrow(1, 0, seg)?)? > 1e-3);
+    Ok(())
+}
+
+/// Block-recurrent attention run in two calls, passing the XL memory and states along, must equal
+/// one call (the split falls on a block boundary).
+#[test]
+fn block_recurrent_state_carries_across_calls() -> Result<()> {
+    let (b, n, dim, w) = (2, 20, 32, 4);
+    let attn = BlockRecurrentAttention::new(BlockRecurrentConfig::new(dim, 4, 8, w, 3), vb().1)?;
+    let x = randn(&mut Rng::new(29), &[b, n, dim])?;
+    let (full, full_mem, full_states) = attn.forward_blocks(&x, None, None)?;
+    let (first, mem, states) = attn.forward_blocks(&x.narrow(1, 0, 8)?, None, None)?;
+    let (rest, rest_mem, rest_states) =
+        attn.forward_blocks(&x.narrow(1, 8, n - 8)?, mem.as_ref(), states.as_ref())?;
+    assert!(max_abs_diff(&full, &Tensor::cat(&[&first, &rest], 1)?)? < 1e-5);
+    assert!(max_abs_diff(&full_mem.unwrap(), &rest_mem.unwrap())? < 1e-5);
+    assert!(max_abs_diff(&full_states.unwrap(), &rest_states.unwrap())? < 1e-4);
+    // Without the carried state the continuation differs.
+    let (cold, _, _) = attn.forward_blocks(&x.narrow(1, 8, n - 8)?, None, None)?;
+    assert!(max_abs_diff(&rest, &cold)? > 1e-3);
     Ok(())
 }
