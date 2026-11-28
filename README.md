@@ -51,6 +51,12 @@ optional `(batch, seq)` `u8` key mask (`1` = keep). Parameter names follow lucid
 | `infini::InfiniAttention` (segment attention + compressive memory, delta rule) | Munkhdalai '24 | `infini-transformer-pytorch` | ✅ | — |
 | `perceiver::PerceiverAttention` (latent cross/self-attention, queries-as-kv, inverted) | Jaegle '21 | `perceiver-pytorch` | — | ✅ |
 | `perceiver_ar::CausalPrefixAttention` (causal queries over a long prefix) | Hawthorne '22 | `perceiver-ar-pytorch` | ✅ | ✅ |
+| `sinkhorn::SinkhornSelfAttention` (learned bucket sorting, sortcut, local heads; differentiable top-k mode) | Tay '20 | `sinkhorn-transformer` | ✅ | ✅ |
+| `routing::RoutingAttention` (k-means routed clusters, shared-QK, local heads) | Roy '20 | `routing-transformer` | ✅* | ✅ |
+| `reformer::LshSelfAttention` (multi-round LSH, memory kv, exact path for short inputs) | Kitaev '20 | `reformer-pytorch` | ✅* | ✅ |
+
+\* Causal masking applies inside clusters/chunks, but which cluster or chunk a token lands in depends on
+the whole sequence, so these are not strictly causal (see "Content-based routing" below).
 
 Weight names and shapes match the PyTorch `state_dict`s, so lucidrains checkpoints load directly
 through `VarBuilder` (including Performer's `fast_attention.projection_matrix` and Nyström's
@@ -68,6 +74,26 @@ Conv2d-shaped `res_conv.weight`).
 - **Talking-heads weights** are stored as `attend.*_softmax_talking_heads.weight` `(h, h, 1, 1)`.
   x-transformers initialises them to the identity; candle has no `dirac_` init, so a fresh `VarMap`
   gives zeros. Set them to the identity yourself when training from scratch.
+
+### Content-based routing (Sinkhorn, Routing, Reformer)
+
+These match PyTorch exactly, including properties of the original designs worth knowing:
+
+- **Masked tokens still route.** Sinkhorn's sort net, Routing's k-means assignment and Reformer's
+  hashing and sorting all see every token, so changing a masked token can change which buckets or
+  chunks kept tokens attend to. Masks only stop attention *to* masked keys.
+- **Routing and Reformer are not strictly causal.** Each Routing centroid takes the top-`window_size`
+  tokens of the whole sequence, and Reformer's chunks come from sorting the whole sequence, so future
+  tokens decide which past tokens share a cluster or chunk. (Sinkhorn's causal mode is strictly
+  causal and is covered by the causality test, as is Reformer's exact path for short inputs.)
+- **Ties in Sinkhorn's top-k.** `torch.topk` breaks ties at an unspecified index; here the lowest index
+  wins. With the simple sort net's ReLU, exact-zero ties are common after the first pick, so that
+  parity case picks one bucket.
+- **Reformer's hash rotations** are drawn with `torch.randn` on every call. Here they come from a
+  seeded generator (`LshConfig::hash_seed`) or are passed to `forward_with_rotations`; the parity
+  generator records PyTorch's and the test passes them in.
+- **Routing's centroids** are an EMA-updated buffer during training; here they are loaded as fixed
+  weights (`global_attn.kmeans.means`), as at inference. The commitment loss is not computed.
 
 ### Deliberate deviations
 
@@ -94,6 +120,12 @@ Conv2d-shaped `res_conv.weight`).
   non-causal module on every prefix instead of against PyTorch.
 - **Multi-latent attention with `dim_context`:** x-transformers sizes `to_latent_kv` by `dim`, so
   latent kv cross-attention fails there unless `dim_context == dim`. Here it takes `dim_context`.
+- **Sinkhorn, values without sortcut:** sinkhorn-transformer builds the reordered *values* from the
+  reordered keys (`b_v_r = b_k_r.reshape(...)`). Here the values are reordered values; the parity
+  generator patches the reference the same way.
+- **Sinkhorn, causal masks with `n_top_buckets != 2`:** the PyTorch key mask always pads two null
+  buckets, so it lines up with the keys only for `n_top_buckets = 2`. Here it pads `n_top_buckets`.
+  The masked causal parity case uses 2.
 - **Local attention, non-multiple lengths:** keys in the autopadded tail are always masked;
   local-attention only masks them when a key mask is passed.
 
@@ -101,7 +133,7 @@ Conv2d-shaped `res_conv.weight`).
 
 `cargo test` runs two suites.
 
-**Parity with PyTorch** ([tests/parity.rs](tests/parity.rs)): 85 fixtures generated from the
+**Parity with PyTorch** ([tests/parity.rs](tests/parity.rs)): 100 fixtures generated from the
 lucidrains packages. Each one loads the PyTorch weights into the Rust module, runs the same inputs,
 and requires `max |rust - torch| <= 1e-5 + 1e-4 * max |torch|`. The observed differences are 1e-7 or
 less. The cases cover masks, causal mode, GQA/MQA, rotary, ALiBi, cross-attention, shared kv, landmark
@@ -128,8 +160,8 @@ To add a case, add it to `CASES` in [parity/generate.py](parity/generate.py) and
 ### Parity test log
 
 Last run: 2026-11-27, torch 2.14.0+cpu, f32 on CPU, batch 2, `dim = 32`, 4 heads × 8 dims (unless a case
-says otherwise). Tolerance is `1e-5 + 1e-4 · max|torch|`. Result: **85 / 85 cases pass**
-(100 outputs compared), worst difference 3.8e-06. GAU and FLASH cases compare `out − x`,
+says otherwise). Tolerance is `1e-5 + 1e-4 · max|torch|`. Result: **100 / 100 cases pass**
+(115 outputs compared), worst difference 3.8e-06. GAU and FLASH cases compare `out − x`,
 because both layers add their input back.
 
 | Case | Reference | max \|rust − torch\| | Tolerance | Result |
@@ -199,10 +231,25 @@ because both layers add their input back.
 | `perceiver_self` | perceiver-pytorch 0.11.0 | 5.96e-08 | 4.55e-05 | ✅ |
 | `performer` | performer-pytorch 1.1.4 | 6.71e-08 | 4.94e-05 | ✅ |
 | `performer_causal` | performer-pytorch 1.1.4 | 1.49e-07 | 1.04e-04 | ✅ |
+| `reformer` | reformer-pytorch 1.4.4 | 1.19e-07 | 1.16e-04 | ✅ |
+| `reformer_causal_mem` | reformer-pytorch 1.4.4 | 1.19e-07 | 1.36e-04 | ✅ |
+| `reformer_causal_rotary_per_head` | reformer-pytorch 1.4.4 | 1.19e-07 | 1.51e-04 | ✅ |
+| `reformer_full_attn` | reformer-pytorch 1.4.4 | 5.96e-08 | 6.51e-05 | ✅ |
+| `reformer_mem_one_value_no_cross` | reformer-pytorch 1.4.4 | 1.79e-07 | 1.19e-04 | ✅ |
 | `rela` | rela-transformer 0.0.7 | 2.38e-07 | 1.04e-04 | ✅ |
 | `rela_causal_mem_squared` | rela-transformer 0.0.7 | 4.77e-07 | 1.42e-04 | ✅ |
+| `routing` | routing-transformer 1.6.1 | 8.94e-08 | 5.11e-05 | ✅ |
+| `routing_causal_local_rotary_mem` | routing-transformer 1.6.1 | 1.19e-07 | 1.21e-04 | ✅ |
+| `routing_causal_shared_qk_local` | routing-transformer 1.6.1 | 1.19e-07 | 1.08e-04 | ✅ |
+| `routing_shared_qk` | routing-transformer 1.6.1 | 8.94e-08 | 8.65e-05 | ✅ |
 | `segformer` | segformer-pytorch 0.0.6 | 1.19e-07 | 5.04e-05 | ✅ |
 | `segformer_uneven` | segformer-pytorch 0.0.6 | 2.83e-07 | 6.35e-05 | ✅ |
+| `sinkhorn` | sinkhorn-transformer 0.11.4 | 5.96e-08 | 5.04e-05 | ✅ |
+| `sinkhorn_causal` | sinkhorn-transformer 0.11.4 | 1.49e-07 | 1.16e-04 | ✅ |
+| `sinkhorn_causal_simple_local` | sinkhorn-transformer 0.11.4 | 1.19e-07 | 1.26e-04 | ✅ |
+| `sinkhorn_simple_sort` | sinkhorn-transformer 0.11.4 | 1.19e-07 | 6.44e-05 | ✅ |
+| `sinkhorn_sortcut_kv_bucket` | sinkhorn-transformer 0.11.4 | 1.49e-08 | 2.76e-05 | ✅ |
+| `sinkhorn_top2_local_heads` | sinkhorn-transformer 0.11.4 | 7.45e-08 | 5.38e-05 | ✅ |
 | `taylor` | taylor-series-linear-attention 0.2.0 | 7.45e-08 | 4.11e-05 | ✅ |
 | `taylor_all_options` | taylor-series-linear-attention 0.2.0 | 4.47e-08 | 2.69e-05 | ✅ |
 | `mha` | x-transformers 2.32.5 | 7.45e-08 | 3.57e-05 | ✅ |
@@ -253,7 +300,7 @@ case runs with `Stabilizer::PerSequence` so it matches PyTorch exactly.
   ignore masked context / prefix tokens;
 - Infini-attention run in two calls with the memory passed along equals one call;
 - for every module with masks (including ISAB and bidirectional cross-attention), changing masked
-  tokens doesn't change the outputs at kept positions.
+  tokens doesn't change the outputs at kept positions (except the content-routed modules, see above);
 
 ## Adding a new attention type
 
@@ -265,7 +312,7 @@ Next batches from lucidrains:
 
 - **x-transformers attention features:** talking heads, memory key/values, QK-norm, cosine-sim
   attention, sparse top-k, gated/residual attention, attention-on-attention
-- **Sparse / routing:** Reformer (LSH), Routing Transformer, Sinkhorn, BigBird / block-sparse
+- **Sparse:** BigBird / block-sparse
 - **Vision:** ViT, axial attention, halo attention, Cross-ViT
-- **Others:** Memorizing Transformers (kNN memory), Block-Recurrent Transformer, Flash-style
-  kernels on CUDA/Metal
+- **Others:** Native Sparse Attention, Memorizing Transformers (kNN memory), Block-Recurrent
+  Transformer, Flash-style kernels on CUDA/Metal

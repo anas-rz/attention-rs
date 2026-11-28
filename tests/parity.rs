@@ -429,6 +429,43 @@ fn run_one(fx: &Fixture) -> Result<Tensor> {
             cfg.remove_even_power_dups = fx.bool("remove_even_power_dups");
             Box::new(TaylorSeriesLinearAttn::new(cfg, vb)?)
         }
+        "sinkhorn" => {
+            let mut cfg =
+                SinkhornConfig::new(dim, heads, dim_head, fx.usize("bucket_size"), fx.usize("n"));
+            cfg.kv_bucket_size = fx.opt_usize("kv_bucket_size");
+            cfg.causal = causal;
+            cfg.n_sortcut = fx.usize("n_sortcut");
+            cfg.use_simple_sort_net = fx.bool("simple_sort_net");
+            cfg.n_local_attn_heads = fx.usize("n_local_attn_heads");
+            cfg.n_top_buckets = fx.usize("n_top_buckets");
+            Box::new(SinkhornSelfAttention::new(cfg, vb)?)
+        }
+        "routing" => {
+            let mut cfg =
+                RoutingConfig::new(dim, heads, dim_head, fx.usize("n"), fx.usize("window_size"));
+            cfg.causal = causal;
+            cfg.local_attn_heads = fx.usize("local_attn_heads");
+            cfg.local_attn_window_size = fx.opt_usize("local_attn_window_size");
+            cfg.local_attn_radius_blocks = fx.opt_usize("local_attn_radius_blocks").unwrap_or(1);
+            cfg.num_mem_kv = fx.opt_usize("num_mem_kv").unwrap_or(0);
+            cfg.shared_qk = fx.bool("shared_qk");
+            cfg.rotary = fx.bool("rotary");
+            Box::new(RoutingAttention::new(cfg, vb)?)
+        }
+        "reformer" => {
+            let mut cfg = LshConfig::new(dim, heads, dim_head);
+            cfg.bucket_size = fx.usize("bucket_size");
+            cfg.n_hashes = fx.usize("n_hashes");
+            cfg.causal = causal;
+            cfg.random_rotations_per_head = fx.bool("rotations_per_head");
+            cfg.attend_across_buckets = fx.bool("attend_across_buckets");
+            cfg.num_mem_kv = fx.usize("num_mem_kv");
+            cfg.one_value_head = fx.bool("one_value_head");
+            cfg.use_full_attn = fx.bool("use_full_attn");
+            cfg.rotary = fx.bool("rotary");
+            let attn = LshSelfAttention::new(cfg, vb)?;
+            return attn.forward_with_rotations(x, mask, fx.get("rotations"));
+        }
         "perceiver" => {
             let attn = PerceiverAttention::new(
                 dim,
@@ -594,6 +631,21 @@ parity_tests!(
     perceiver_self,
     perceiver_ar,
     perceiver_ar_partial_rotary,
+    sinkhorn,
+    sinkhorn_top2_local_heads,
+    sinkhorn_sortcut_kv_bucket,
+    sinkhorn_simple_sort,
+    sinkhorn_causal,
+    sinkhorn_causal_simple_local,
+    routing,
+    routing_causal_local_rotary_mem,
+    routing_shared_qk,
+    routing_causal_shared_qk_local,
+    reformer,
+    reformer_causal_rotary_per_head,
+    reformer_mem_one_value_no_cross,
+    reformer_causal_mem,
+    reformer_full_attn,
 );
 
 /// Every fixture on disk must have a test, so new Python cases can't be silently skipped.

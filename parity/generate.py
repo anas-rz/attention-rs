@@ -403,6 +403,90 @@ def perceiver_ar(cfg):
     return m, fwd
 
 
+def sinkhorn(cfg):
+    import inspect
+    import textwrap
+
+    import sinkhorn_transformer.sinkhorn_transformer as st
+
+    # Upstream bug: without sortcut, the reordered *values* are built from the reordered keys
+    # (`b_v_r = b_k_r.reshape(...)`). Compare against the fixed reference.
+    if not getattr(st.SinkhornAttention, "_value_bug_fixed", False):
+        src = textwrap.dedent(inspect.getsource(st.SinkhornAttention.forward))
+        bug = "b_v_r = b_k_r.reshape(bh, buckets, -1, d_h)"
+        assert src.count(bug) == 1
+        ns = {}
+        exec(src.replace(bug, "b_v_r = b_v_r.reshape(bh, buckets, -1, d_h)"), vars(st), ns)
+        st.SinkhornAttention.forward = ns["forward"]
+        st.SinkhornAttention._value_bug_fixed = True
+
+    m = st.SinkhornSelfAttention(
+        cfg["dim"], bucket_size=cfg["bucket_size"], max_seq_len=cfg["n"], heads=cfg["heads"],
+        dim_head=cfg["dim_head"], kv_bucket_size=cfg.get("kv_bucket_size"), causal=cfg["causal"],
+        n_sortcut=cfg["n_sortcut"], use_simple_sort_net=cfg["simple_sort_net"],
+        n_local_attn_heads=cfg["n_local_attn_heads"], n_top_buckets=cfg["n_top_buckets"],
+    )
+    return m, lambda m, x, mask, *_: m(x, input_mask=mask)
+
+
+def routing(cfg):
+    from routing_transformer.routing_transformer import FixedPositionalEmbedding, SelfAttention
+
+    m = SelfAttention(
+        cfg["dim"], 1, max_seq_len=cfg["n"], heads=cfg["heads"], local_attn_heads=cfg["local_attn_heads"],
+        window_size=cfg["window_size"], dim_head=cfg["dim_head"],
+        local_attn_window_size=cfg.get("local_attn_window_size"),
+        local_attn_radius_blocks=cfg.get("local_attn_radius_blocks", 1), causal=cfg["causal"],
+        num_mem_kv=cfg.get("num_mem_kv", 0), shared_qk=cfg["shared_qk"],
+    )
+    if hasattr(m, "global_attn"):
+        # The centroids are initialised from the first batch (randperm) on the first forward; fix them
+        # instead, as for a trained model.
+        km = m.global_attn.kmeans
+        with torch.no_grad():
+            km.means.copy_(torch.nn.functional.normalize(torch.randn_like(km.means), dim=-1))
+            km.initted.fill_(True)
+    pos = FixedPositionalEmbedding(cfg["dim_head"], cfg["n"]) if cfg["rotary"] else None
+
+    def fwd(m, x, mask, *_):
+        out, _loss = m(x, input_mask=mask, pos_emb=pos(x) if pos is not None else None)
+        return out
+
+    return m, fwd
+
+
+def reformer(cfg):
+    import reformer_pytorch.reformer_pytorch as rp
+
+    m = rp.LSHSelfAttention(
+        cfg["dim"], heads=cfg["heads"], dim_head=cfg["dim_head"], bucket_size=cfg["bucket_size"],
+        n_hashes=cfg["n_hashes"], causal=cfg["causal"], random_rotations_per_head=cfg["rotations_per_head"],
+        attend_across_buckets=cfg["attend_across_buckets"], num_mem_kv=cfg["num_mem_kv"],
+        one_value_head=cfg["one_value_head"], use_full_attn=cfg["use_full_attn"],
+    )
+    pos = rp.FixedPositionalEmbedding(cfg["dim_head"]) if cfg["rotary"] else None
+
+    def fwd(m, x, mask, *_):
+        # The hash rotations are drawn with torch.randn inside forward; record them so Rust can use
+        # the same ones.
+        drawn, randn = [], torch.randn
+
+        def recording_randn(*args, **kwargs):
+            out = randn(*args, **kwargs)
+            drawn.append(out)
+            return out
+
+        torch.randn = recording_randn
+        try:
+            out = m(x, input_mask=mask, pos_emb=pos(x) if pos is not None else None)
+        finally:
+            torch.randn = randn
+        inputs = {"rotations": drawn[0]} if drawn else {}
+        return {"outputs": (out,), "inputs": inputs}
+
+    return m, fwd
+
+
 BUILDERS = {
     "mha": x_transformers_attention,
     "memory_efficient": memory_efficient,
@@ -428,10 +512,14 @@ BUILDERS = {
     "infini": infini,
     "perceiver": perceiver,
     "perceiver_ar": perceiver_ar,
+    "sinkhorn": sinkhorn,
+    "routing": routing,
+    "reformer": reformer,
 }
 
 # ---------------------------------------------------------------------------- cases
 # `n` = sequence length, `masked_tail` = masked positions at the end of batch item 1 (0 = no mask).
+# `masked_range = [start, end]` also masks a middle range of batch item 1.
 
 H = dict(dim=DIM, heads=4, dim_head=8)
 
@@ -549,6 +637,28 @@ CASES = {
     # perceiver-ar-pytorch CausalPrefixAttention: `n` queries after a `context_len` prefix
     "perceiver_ar": dict(module="perceiver_ar", n=12, masked_tail=0, context_len=20, context_masked_tail=6, dim=DIM, heads=4, dim_head=32),
     "perceiver_ar_partial_rotary": dict(module="perceiver_ar", n=10, masked_tail=0, context_len=16, dim=DIM, heads=2, dim_head=64),
+    # sinkhorn-transformer (non-permutative / differentiable top-k mode; inputs of length max_seq_len)
+    "sinkhorn": dict(module="sinkhorn", causal=False, n=32, masked_tail=5, bucket_size=8, n_top_buckets=1, n_sortcut=0, simple_sort_net=False, n_local_attn_heads=0, **H),
+    "sinkhorn_top2_local_heads": dict(module="sinkhorn", causal=False, n=32, masked_tail=3, bucket_size=4, n_top_buckets=2, n_sortcut=0, simple_sort_net=False, n_local_attn_heads=2, **H),
+    "sinkhorn_sortcut_kv_bucket": dict(module="sinkhorn", causal=False, n=32, masked_tail=5, bucket_size=8, n_top_buckets=1, n_sortcut=2, simple_sort_net=False, n_local_attn_heads=0, kv_bucket_size=4, **H),
+    # The simple sort net's ReLU makes exact-zero ties likely after the first pick, and torch.topk breaks
+    # ties at an unspecified index, so this case picks one bucket.
+    "sinkhorn_simple_sort": dict(module="sinkhorn", causal=False, n=32, masked_tail=0, bucket_size=4, n_top_buckets=1, n_sortcut=0, simple_sort_net=True, n_local_attn_heads=0, **H),
+    # Causal masks only line up upstream with n_top_buckets = 2 (it always pads two null buckets).
+    # Masks a middle range: with causal attention, masked tail buckets are never anyone's past.
+    "sinkhorn_causal": dict(module="sinkhorn", causal=True, n=32, masked_tail=0, masked_range=[9, 15], bucket_size=4, n_top_buckets=2, n_sortcut=0, simple_sort_net=False, n_local_attn_heads=0, **H),
+    "sinkhorn_causal_simple_local": dict(module="sinkhorn", causal=True, n=32, masked_tail=0, bucket_size=4, n_top_buckets=1, n_sortcut=0, simple_sort_net=True, n_local_attn_heads=1, **H),
+    # routing-transformer SelfAttention (k-means centroids fixed; clusters = n / window_size)
+    "routing": dict(module="routing", n=32, masked_tail=5, causal=False, window_size=8, local_attn_heads=0, shared_qk=False, rotary=False, **H),
+    "routing_causal_local_rotary_mem": dict(module="routing", n=32, masked_tail=0, masked_range=[6, 11], causal=True, window_size=8, local_attn_heads=2, local_attn_window_size=8, num_mem_kv=2, shared_qk=False, rotary=True, **H),
+    "routing_shared_qk": dict(module="routing", n=32, masked_tail=4, causal=False, window_size=4, local_attn_heads=0, shared_qk=True, rotary=True, **H),
+    "routing_causal_shared_qk_local": dict(module="routing", n=32, masked_tail=0, causal=True, window_size=8, local_attn_heads=1, local_attn_window_size=4, local_attn_radius_blocks=2, shared_qk=True, rotary=False, **H),
+    # reformer-pytorch LSHSelfAttention (the hash rotations torch draws are saved as an input)
+    "reformer": dict(module="reformer", n=32, masked_tail=5, causal=False, bucket_size=4, n_hashes=2, rotations_per_head=False, attend_across_buckets=True, num_mem_kv=0, one_value_head=False, use_full_attn=False, rotary=False, **H),
+    "reformer_causal_rotary_per_head": dict(module="reformer", n=32, masked_tail=0, causal=True, bucket_size=4, n_hashes=3, rotations_per_head=True, attend_across_buckets=True, num_mem_kv=0, one_value_head=False, use_full_attn=False, rotary=True, masked_range=[6, 11], **H),
+    "reformer_mem_one_value_no_cross": dict(module="reformer", n=28, masked_tail=4, causal=False, bucket_size=4, n_hashes=2, rotations_per_head=False, attend_across_buckets=False, num_mem_kv=4, one_value_head=True, use_full_attn=False, rotary=False, **H),
+    "reformer_causal_mem": dict(module="reformer", n=30, masked_tail=0, causal=True, bucket_size=4, n_hashes=2, rotations_per_head=False, attend_across_buckets=True, num_mem_kv=2, one_value_head=False, use_full_attn=False, rotary=True, **H),
+    "reformer_full_attn": dict(module="reformer", n=12, masked_tail=3, causal=True, bucket_size=4, n_hashes=2, rotations_per_head=False, attend_across_buckets=True, num_mem_kv=2, one_value_head=False, use_full_attn=True, rotary=False, **H),
 }
 
 
@@ -564,6 +674,11 @@ def generate(name, cfg, seed):
         n = cfg["n"]
         x = torch.randn(BATCH, n, cfg["dim"])
         mask = make_mask(n, cfg["masked_tail"]) if cfg["masked_tail"] else None
+        if cfg.get("masked_range"):
+            # Masked positions in the middle of batch item 1 (`[start, end)`).
+            start, end = cfg["masked_range"]
+            mask = make_mask(n, 0) if mask is None else mask
+            mask[1, start:end] = False
     context = context_mask = None
     if cfg.get("context_len"):
         context = torch.randn(BATCH, cfg["context_len"], cfg.get("dim_context") or cfg["dim"])
@@ -575,12 +690,21 @@ def generate(name, cfg, seed):
 
     with torch.no_grad():
         out = fwd(module, x, mask, context, context_mask)
+    extra_inputs = {}
+    if isinstance(out, dict):  # builders may also return extra inputs (e.g. Reformer's rotations)
+        out, extra_inputs = out["outputs"], out["inputs"]
     outs = out if isinstance(out, tuple) else (out,)
     if cfg.get("subtract_input"):
         outs = (outs[0] - x, *outs[1:])
 
-    tensors = {f"model.{k}": v.contiguous() for k, v in module.state_dict().items()}
+    # candle can't read bool safetensors (e.g. routing-transformer's `initted` buffer).
+    tensors = {
+        f"model.{k}": (v.to(torch.uint8) if v.dtype == torch.bool else v).contiguous()
+        for k, v in module.state_dict().items()
+    }
     tensors["x"] = x
+    for k, v in extra_inputs.items():
+        tensors[k] = v.contiguous()
     for idx, o in enumerate(outs):
         tensors["output" if idx == 0 else f"output{idx + 1}"] = o.contiguous()
     out = outs[0]

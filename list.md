@@ -74,9 +74,9 @@ drives `x_transformers.Attention`. The flag names are x-transformers' constructo
 
 | | Name | Repo | What it is | Effort |
 |---|---|---|---|---|
-| | Reformer (LSH attention) | `reformer-pytorch` | Hash queries/keys into buckets and attend within them; reversible layers | 🔴 |
-| | Routing Transformer | `routing-transformer` | Online k-means clusters tokens; attend within clusters | 🔴 |
-| | Sinkhorn attention | `sinkhorn-transformer` | Learned soft sorting of blocks, then block-local attention | 🔴 |
+| ✅ | Reformer (LSH attention) | `reformer-pytorch` | Hash queries/keys into buckets and attend within them; reversible layers | 🔴 |
+| ✅ | Routing Transformer | `routing-transformer` | Online k-means clusters tokens; attend within clusters | 🔴 |
+| ✅ | Sinkhorn attention | `sinkhorn-transformer` | Learned soft sorting of blocks, then block-local attention | 🔴 |
 | ✅ | H-Transformer-1D (non-causal; causal not yet) | `h-transformer-1d` | Hierarchical (multi-resolution) attention, linear cost | 🟡 |
 | ✅ | Long-Short Transformer | `long-short-transformer` | Local window + dynamic low-rank global projection | 🟡 |
 | ✅ | FLASH / Gated Attention Unit | `FLASH-pytorch` | GAU with mixed chunk attention ("Transformer Quality in Linear Time") | 🟡 |
@@ -219,7 +219,7 @@ drives `x_transformers.Attention`. The flag names are x-transformers' constructo
    cross-attention, Segformer, TimeSformer/STAM.
 3. **Medium efficient types:** FLASH/GAU, Long-Short, H-Transformer-1D, Agent, Taylor linear,
    Infini-attention, Perceiver / Perceiver AR, multi-latent attention. (Done.)
-4. **Large ones:** Reformer, Routing, Sinkhorn, Native Sparse Attention, Memorizing Transformers,
+4. **Large ones:** Reformer, Routing, Sinkhorn (done), Native Sparse Attention, Memorizing Transformers,
    Block-Recurrent, IPA / AlphaFold2 attention.
 
 For each one, follow [WORKFLOW.md](WORKFLOW.md).

@@ -29,6 +29,9 @@
 //! | [`infini::InfiniAttention`] | Munkhdalai 2024 | `infini-transformer-pytorch` |
 //! | [`perceiver::PerceiverAttention`] | Jaegle 2021 | `perceiver-pytorch` |
 //! | [`perceiver_ar::CausalPrefixAttention`] | Hawthorne 2022 | `perceiver-ar-pytorch` |
+//! | [`sinkhorn::SinkhornSelfAttention`] | Tay 2020 | `sinkhorn-transformer` |
+//! | [`routing::RoutingAttention`] | Roy 2020 | `routing-transformer` |
+//! | [`reformer::LshSelfAttention`] | Kitaev 2020 | `reformer-pytorch` |
 
 pub mod agent;
 pub mod axial;
@@ -50,8 +53,11 @@ pub mod perceiver;
 pub mod perceiver_ar;
 pub mod performer;
 pub mod positional;
+pub mod reformer;
 pub mod rela;
+pub mod routing;
 pub mod segformer;
+pub mod sinkhorn;
 pub mod taylor;
 pub mod timesformer;
 pub mod utils;
@@ -85,8 +91,11 @@ pub mod prelude {
     pub use crate::perceiver::PerceiverAttention;
     pub use crate::perceiver_ar::CausalPrefixAttention;
     pub use crate::performer::PerformerAttention;
+    pub use crate::reformer::{LshConfig, LshSelfAttention};
     pub use crate::rela::ReLA;
+    pub use crate::routing::{RoutingAttention, RoutingConfig};
     pub use crate::segformer::EfficientSelfAttention;
+    pub use crate::sinkhorn::{SinkhornConfig, SinkhornSelfAttention};
     pub use crate::taylor::{TaylorConfig, TaylorSeriesLinearAttn};
     pub use crate::timesformer::{DividedAxis, DividedSpaceTimeAttention};
 }

@@ -329,6 +329,33 @@ fn causal_modules_do_not_leak_future() -> Result<()> {
                 "infini",
                 Box::new(InfiniAttention::new(dim, 4, 8, true, true, mk())?),
             ),
+            (
+                "sinkhorn",
+                Box::new(SinkhornSelfAttention::new(
+                    causal_sinkhorn(dim, n, false),
+                    mk(),
+                )?),
+            ),
+            (
+                "reformer (exact shared-QK path)",
+                Box::new(LshSelfAttention::new(
+                    {
+                        let mut cfg = LshConfig::new(dim, 4, 8);
+                        cfg.causal = true;
+                        cfg.use_full_attn = true;
+                        cfg.num_mem_kv = 2;
+                        cfg
+                    },
+                    mk(),
+                )?),
+            ),
+            (
+                "sinkhorn+simple_sort+local_heads",
+                Box::new(SinkhornSelfAttention::new(
+                    causal_sinkhorn(dim, n, true),
+                    mk(),
+                )?),
+            ),
         ]
     };
     for (name, m) in cases {
@@ -346,6 +373,15 @@ fn causal_modules_do_not_leak_future() -> Result<()> {
     assert_causal(|x| par.forward(x, &prefix, None), b, n, dim)
         .map_err(|e| e.context("perceiver_ar"))?;
     Ok(())
+}
+
+fn causal_sinkhorn(dim: usize, n: usize, simple: bool) -> SinkhornConfig {
+    let mut cfg = SinkhornConfig::new(dim, 4, 8, 4, n);
+    cfg.causal = true;
+    cfg.n_top_buckets = 2;
+    cfg.use_simple_sort_net = simple;
+    cfg.n_local_attn_heads = usize::from(simple);
+    cfg
 }
 
 fn mla_config(dim: usize) -> AttentionConfig {
