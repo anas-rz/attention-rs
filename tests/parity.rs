@@ -153,7 +153,8 @@ fn apply_xt_options(mut cfg: AttentionConfig, fx: &Fixture) -> AttentionConfig {
 fn run(fx: &Fixture) -> Result<Vec<Tensor>> {
     match fx.cfg["module"].as_str().expect("module") {
         "isab" | "bidirectional" | "segformer" | "timesformer" | "agent" | "infini"
-        | "block_recurrent" | "af2_axial" | "af2_triangle_mult" | "ipa" => run_multi(fx),
+        | "block_recurrent" | "af2_axial" | "af2_triangle_mult" | "ipa" | "af2_outer_mean"
+        | "af2_evoformer" | "ipa_block" | "ipa_transformer" => run_multi(fx),
         _ => {
             let out = run_one(fx)?;
             // Residual modules are compared as `out - x` so the residual can't hide errors.
@@ -276,6 +277,54 @@ fn run_multi(fx: &Fixture) -> Result<Vec<Tensor>> {
                 fx.get("translations").expect("translations"),
                 fx.get("mask"),
             )?])
+        }
+        "af2_outer_mean" => {
+            let m = OuterMean::new(dim, fx.usize("hidden_dim"), vb)?;
+            Ok(vec![m.forward(x, fx.get("mask"))?])
+        }
+        "af2_evoformer" => {
+            let block = EvoformerBlock::new(
+                dim,
+                heads,
+                fx.usize("dim_head"),
+                fx.bool("global_column_attn"),
+                vb,
+            )?;
+            let (pair, msa) = block.forward(
+                x,
+                fx.get("msa").expect("msa"),
+                fx.get("mask"),
+                fx.get("msa_mask"),
+            )?;
+            Ok(vec![pair, msa])
+        }
+        "ipa_block" | "ipa_transformer" => {
+            let mut cfg = IpaConfig::new(dim);
+            cfg.heads = heads;
+            cfg.scalar_key_dim = 8;
+            cfg.scalar_value_dim = 8;
+            cfg.point_key_dim = 4;
+            cfg.point_value_dim = 4;
+            cfg.pairwise_repr_dim = fx.opt_usize("pairwise_repr_dim");
+            let pair = fx.get("pairwise");
+            if fx.cfg["module"].as_str() == Some("ipa_block") {
+                let block = IpaBlock::new(cfg, 1, 3, fx.bool("post_norm"), vb)?;
+                return Ok(vec![block.forward(
+                    x,
+                    pair,
+                    fx.get("rotations").expect("rotations"),
+                    fx.get("translations").expect("translations"),
+                    fx.get("mask"),
+                )?]);
+            }
+            let predict = fx.bool("predict_points");
+            let t = IpaTransformer::new(cfg, fx.usize("depth"), predict, vb)?;
+            let out = t.forward(x, pair, None, None)?;
+            if predict {
+                Ok(vec![t.predict_points(&out)?])
+            } else {
+                Ok(vec![out.0, out.1, out.2])
+            }
         }
         "segformer" => {
             let attn = EfficientSelfAttention::new(dim, heads, fx.usize("reduction_ratio"), vb)?;
@@ -735,6 +784,14 @@ parity_tests!(
     af2_triangle_mult_ingoing,
     ipa,
     ipa_no_pairwise,
+    af2_outer_mean,
+    af2_outer_mean_masked,
+    af2_evoformer,
+    af2_evoformer_global_column,
+    ipa_block_post_norm,
+    ipa_block_pre_norm,
+    ipa_transformer,
+    ipa_transformer_points,
 );
 
 /// Every fixture on disk must have a test, so new Python cases can't be silently skipped.

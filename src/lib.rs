@@ -82,7 +82,8 @@ pub mod prelude {
     pub use crate::SelfAttention;
     pub use crate::agent::AgentSelfAttention;
     pub use crate::alphafold::{
-        AxialAttention as AlphaFoldAxialAttention, TriangleMultiplicativeModule,
+        AxialAttention as AlphaFoldAxialAttention, EvoformerBlock, MsaAttentionBlock, OuterMean,
+        PairwiseAttentionBlock, TriangleMultiplicativeModule,
     };
     pub use crate::axial::AxialAttention;
     pub use crate::bidirectional::BidirectionalCrossAttention;
@@ -91,7 +92,7 @@ pub mod prelude {
     pub use crate::flash::{Flash, FlashConfig, FlashNorm, Gau};
     pub use crate::h_transformer::HAttention1D;
     pub use crate::infini::{InfiniAttention, Memories};
-    pub use crate::ipa::{InvariantPointAttention, IpaConfig};
+    pub use crate::ipa::{InvariantPointAttention, IpaBlock, IpaConfig, IpaTransformer};
     pub use crate::isab::Isab;
     pub use crate::linear::LinearAttention;
     pub use crate::linformer::LinformerAttention;

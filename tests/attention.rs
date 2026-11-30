@@ -895,3 +895,39 @@ fn ipa_is_invariant_to_global_rigid_motions() -> Result<()> {
     assert!(max_abs_diff(&out, &out3)? > 1e-3);
     Ok(())
 }
+
+/// The quaternion helpers used by the IPA transformer: unit quaternions map to rotation matrices
+/// (orthonormal, det +1), the product composes rotations (`R(a ⊗ b) = R(a) R(b)`), and the product
+/// is standardised to a non-negative real part.
+#[test]
+fn quaternion_helpers_compose_rotations() -> Result<()> {
+    use attention_rs::ipa::{quaternion_multiply, quaternion_to_matrix};
+    let mut rng = Rng::new(43);
+    let unit = |t: Tensor| -> Result<Tensor> { t.broadcast_div(&t.sqr()?.sum_keepdim(1)?.sqrt()?) };
+    let a = unit(randn(&mut rng, &[16, 4])?)?;
+    let b = unit(randn(&mut rng, &[16, 4])?)?;
+    let (ra, rb) = (quaternion_to_matrix(&a)?, quaternion_to_matrix(&b)?);
+    let eye = Tensor::eye(3, DType::F32, &DEV)?
+        .unsqueeze(0)?
+        .broadcast_as((16, 3, 3))?;
+    assert!(
+        max_abs_diff(&ra.matmul(&ra.t()?)?, &eye)? < 1e-5,
+        "not orthonormal"
+    );
+    // det via the scalar triple product of the rows
+    let rows: Vec<Vec<Vec<f32>>> = ra.to_vec3()?;
+    for m in rows {
+        let (r0, r1, r2) = (&m[0], &m[1], &m[2]);
+        let det = r0[0] * (r1[1] * r2[2] - r1[2] * r2[1]) - r0[1] * (r1[0] * r2[2] - r1[2] * r2[0])
+            + r0[2] * (r1[0] * r2[1] - r1[1] * r2[0]);
+        assert!((det - 1.0).abs() < 1e-4, "det {det}");
+    }
+    let ab = quaternion_multiply(&a, &b)?;
+    assert!(
+        max_abs_diff(&quaternion_to_matrix(&ab)?, &ra.matmul(&rb)?)? < 1e-5,
+        "product does not compose"
+    );
+    let min_real: f32 = ab.narrow(1, 0, 1)?.flatten_all()?.min(0)?.to_scalar()?;
+    assert!(min_real >= 0.0, "product not standardised");
+    Ok(())
+}

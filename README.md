@@ -59,6 +59,8 @@ optional `(batch, seq)` `u8` key mask (`1` = keep). Parameter names follow lucid
 | `alphafold::AxialAttention` (gated row/column attention, edge bias = triangle attention, MSA global column attention) | Jumper '21 | `alphafold2` | — | ✅ |
 | `alphafold::TriangleMultiplicativeModule` (outgoing / ingoing triangle update) | Jumper '21 | `alphafold2` | — | ✅ |
 | `ipa::InvariantPointAttention` (scalar + point + pairwise logits over rigid frames) | Jumper '21 | `invariant-point-attention` | — | ✅ |
+| `alphafold::{OuterMean, PairwiseAttentionBlock, MsaAttentionBlock, FeedForward, EvoformerBlock}` (the Evoformer) | Jumper '21 | `alphafold2` | — | ✅ |
+| `ipa::{IpaBlock, IpaTransformer}` (IPA + transition; iterative quaternion frame updates, point prediction) | Jumper '21 | `invariant-point-attention` | — | ✅ |
 
 \* Causal masking applies inside clusters/chunks, but which cluster or chunk a token lands in depends on
 the whole sequence, so these are not strictly causal (see "Content-based routing" below).
@@ -137,6 +139,9 @@ These match PyTorch exactly, including properties of the original designs worth 
 - **Block-Recurrent, QK RMSNorm scale:** block-recurrent-transformer-pytorch sets
   `qk_rmsnorm_scale = 8`, but its `Attend` recomputes the scale as `dim_head^-0.5`, so the 8 is never
   used. The port follows what actually runs (`dim_head^-0.5`), so trained checkpoints behave the same.
+- **AlphaFold2 outer-product mean with a mask:** alphafold2-pytorch takes the mean over MSA rows and
+  then also divides by the masked count, so masked outer means are divided twice. The port
+  reproduces this (it matters for loading trained weights); the unmasked path is a plain mean.
 - **Local attention, non-multiple lengths:** keys in the autopadded tail are always masked;
   local-attention only masks them when a key mask is passed.
 
@@ -144,7 +149,7 @@ These match PyTorch exactly, including properties of the original designs worth 
 
 `cargo test` runs two suites.
 
-**Parity with PyTorch** ([tests/parity.rs](tests/parity.rs)): 116 fixtures generated from the
+**Parity with PyTorch** ([tests/parity.rs](tests/parity.rs)): 124 fixtures generated from the
 lucidrains packages. Each one loads the PyTorch weights into the Rust module, runs the same inputs,
 and requires `max |rust - torch| <= 1e-5 + 1e-4 * max |torch|`. The observed differences are about 1e-7
 relative to the output scale. The cases cover masks, causal mode, GQA/MQA, rotary, ALiBi, cross-attention, shared kv, landmark
@@ -171,8 +176,8 @@ To add a case, add it to `CASES` in [parity/generate.py](parity/generate.py) and
 ### Parity test log
 
 Last run: 2026-11-27, torch 2.14.0+cpu, f32 on CPU, batch 2, `dim = 32`, 4 heads × 8 dims (unless a case
-says otherwise). Tolerance is `1e-5 + 1e-4 · max|torch|`. Result: **116 / 116 cases pass**
-(136 outputs compared), worst difference 1.9e-05 (on block-recurrent states of magnitude ~23, i.e. ~1e-6
+says otherwise). Tolerance is `1e-5 + 1e-4 · max|torch|`. Result: **124 / 124 cases pass**
+(148 outputs compared), worst difference 1.9e-05 (on block-recurrent states of magnitude ~23, i.e. ~1e-6
 relative). GAU and FLASH cases compare `out − x`,
 because both layers add their input back.
 
@@ -189,8 +194,14 @@ because both layers add their input back.
 | `agent` (2nd output) | agent-attention-pytorch 0.1.7 | 2.38e-07 | 1.63e-04 | ✅ |
 | `agent_plain` | agent-attention-pytorch 0.1.7 | 5.22e-08 | 2.95e-05 | ✅ |
 | `agent_plain` (2nd output) | agent-attention-pytorch 0.1.7 | 8.94e-08 | 5.59e-05 | ✅ |
+| `af2_evoformer` | alphafold2-pytorch 0.4.32 | 1.61e-06 | 4.92e-04 | ✅ |
+| `af2_evoformer` (2nd output) | alphafold2-pytorch 0.4.32 | 9.54e-07 | 4.01e-04 | ✅ |
+| `af2_evoformer_global_column` | alphafold2-pytorch 0.4.32 | 1.55e-06 | 3.88e-04 | ✅ |
+| `af2_evoformer_global_column` (2nd output) | alphafold2-pytorch 0.4.32 | 8.34e-07 | 3.79e-04 | ✅ |
 | `af2_msa_col_global_attn` | alphafold2-pytorch 0.4.32 | 1.67e-06 | 5.49e-04 | ✅ |
 | `af2_msa_row_attn` | alphafold2-pytorch 0.4.32 | 3.10e-06 | 6.72e-04 | ✅ |
+| `af2_outer_mean` | alphafold2-pytorch 0.4.32 | 6.68e-06 | 1.52e-03 | ✅ |
+| `af2_outer_mean_masked` | alphafold2-pytorch 0.4.32 | 1.43e-06 | 7.07e-04 | ✅ |
 | `af2_triangle_attn_col` | alphafold2-pytorch 0.4.32 | 3.81e-06 | 7.65e-04 | ✅ |
 | `af2_triangle_attn_row` | alphafold2-pytorch 0.4.32 | 2.38e-06 | 6.77e-04 | ✅ |
 | `af2_triangle_mult_ingoing` | alphafold2-pytorch 0.4.32 | 4.64e-07 | 1.68e-04 | ✅ |
@@ -227,7 +238,13 @@ because both layers add their input back.
 | `infini_learned_update` (2nd output) | infini-transformer-pytorch 0.2.1 | 9.83e-07 | 6.80e-04 | ✅ |
 | `infini_learned_update` (3rd output) | infini-transformer-pytorch 0.2.1 | 3.81e-06 | 2.87e-03 | ✅ |
 | `ipa` | invariant-point-attention 0.2.2 | 1.43e-06 | 3.40e-04 | ✅ |
+| `ipa_block_post_norm` | invariant-point-attention 0.2.2 | 2.86e-06 | 4.24e-04 | ✅ |
+| `ipa_block_pre_norm` | invariant-point-attention 0.2.2 | 1.03e-05 | 2.38e-03 | ✅ |
 | `ipa_no_pairwise` | invariant-point-attention 0.2.2 | 1.43e-06 | 4.16e-04 | ✅ |
+| `ipa_transformer` | invariant-point-attention 0.2.2 | 1.21e-05 | 4.55e-04 | ✅ |
+| `ipa_transformer` (2nd output) | invariant-point-attention 0.2.2 | 8.34e-06 | 9.91e-04 | ✅ |
+| `ipa_transformer` (3rd output) | invariant-point-attention 0.2.2 | 3.80e-06 | 1.06e-04 | ✅ |
+| `ipa_transformer_points` | invariant-point-attention 0.2.2 | 4.59e-06 | 7.16e-04 | ✅ |
 | `isab` | isab-pytorch 0.3.0 | 2.98e-08 | 1.59e-05 | ✅ |
 | `isab` (2nd output) | isab-pytorch 0.3.0 | 1.04e-07 | 3.41e-05 | ✅ |
 | `isab_external_latents` | isab-pytorch 0.3.0 | 2.98e-08 | 1.70e-05 | ✅ |
@@ -317,7 +334,9 @@ because both layers add their input back.
 
 `linear-attention-transformer` was an editable install of commit `24ecf20`. The AlphaFold2 cases
 execute just the attention class definitions from `alphafold2_pytorch/alphafold2.py`, since importing
-the package needs sidechainnet and pytorch3d. The Fastformer and
+the package needs sidechainnet and pytorch3d. The `IPATransformer` cases replace pytorch3d's two
+quaternion helpers (no pip wheels here) with the standard formulas in `install_pytorch3d_stand_in`;
+the Rust helpers are additionally checked against the rotation algebra by a property test. The Fastformer and
 Long-Short cases wrap rotary-embedding-torch to drop the `cache_key` argument those packages still
 pass (removed in rotary-embedding-torch 0.9). The causal Performer
 case runs with `Stabilizer::PerSequence` so it matches PyTorch exactly.
@@ -336,6 +355,7 @@ case runs with `Stabilizer::PerSequence` so it matches PyTorch exactly.
   ignore masked context / prefix tokens;
 - Invariant Point Attention is unchanged by a global rigid motion of all frames (and does change when
   one frame moves);
+- the quaternion helpers give orthonormal det +1 matrices and compose rotations;
 - Infini-attention and block-recurrent attention run in two calls, with their memory/state passed
   along, equal one call;
 - for every module with masks (including ISAB and bidirectional cross-attention), changing masked

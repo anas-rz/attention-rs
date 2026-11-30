@@ -554,7 +554,7 @@ def alphafold2_classes():
 
     path = Path(importlib.util.find_spec("invariant_point_attention").origin).parents[1] / "alphafold2_pytorch" / "alphafold2.py"
     src = path.read_text()
-    start, end = src.index("class Attention(nn.Module):"), src.index("# evoformer blocks")
+    start, end = src.index("class GEGLU(nn.Module):"), src.index("class Evoformer(nn.Module):")
 
     def init_zero_(layer):
         torch.nn.init.constant_(layer.weight, 0.0)
@@ -641,6 +641,125 @@ def ipa(cfg):
     return m, fwd
 
 
+def install_pytorch3d_stand_in():
+    """invariant-point-attention's IPATransformer imports quaternion helpers from pytorch3d, which has
+    no pip wheels for this setup. Register a minimal `pytorch3d.transforms` with the two functions it
+    uses: the standard quaternion-to-matrix formula (real part first, row-vector convention) and the
+    Hamilton product standardised to a non-negative real part, as pytorch3d defines them."""
+    import types
+
+    if "pytorch3d.transforms" in sys.modules:
+        return
+
+    def quaternion_to_matrix(q):
+        r, i, j, k = q.unbind(-1)
+        two_s = 2.0 / (q * q).sum(-1)
+        o = torch.stack((
+            1 - two_s * (j * j + k * k), two_s * (i * j - k * r), two_s * (i * k + j * r),
+            two_s * (i * j + k * r), 1 - two_s * (i * i + k * k), two_s * (j * k - i * r),
+            two_s * (i * k - j * r), two_s * (j * k + i * r), 1 - two_s * (i * i + j * j),
+        ), -1)
+        return o.reshape(q.shape[:-1] + (3, 3))
+
+    def quaternion_multiply(a, b):
+        aw, ax, ay, az = a.unbind(-1)
+        bw, bx, by, bz = b.unbind(-1)
+        out = torch.stack((
+            aw * bw - ax * bx - ay * by - az * bz,
+            aw * bx + ax * bw + ay * bz - az * by,
+            aw * by - ax * bz + ay * bw + az * bx,
+            aw * bz + ax * by - ay * bx + az * bw,
+        ), -1)
+        return torch.where(out[..., 0:1] < 0, -out, out)
+
+    pkg, transforms = types.ModuleType("pytorch3d"), types.ModuleType("pytorch3d.transforms")
+    transforms.quaternion_to_matrix, transforms.quaternion_multiply = quaternion_to_matrix, quaternion_multiply
+    pkg.transforms = transforms
+    sys.modules["pytorch3d"], sys.modules["pytorch3d.transforms"] = pkg, transforms
+
+
+def random_frames(b, n):
+    """Random rigid frames: rotations with det +1 and translations."""
+    q, r = torch.linalg.qr(torch.randn(b, n, 3, 3))
+    q = q * torch.sign(torch.diagonal(r, dim1=-2, dim2=-1)).unsqueeze(-2)
+    q[torch.det(q) < 0] *= -1
+    return q.contiguous(), torch.randn(b, n, 3) * 3
+
+
+def af2_outer_mean(cfg):
+    af = alphafold2_classes()
+    m = af["OuterMean"](cfg["dim"], hidden_dim=cfg["hidden_dim"])
+    perturb_extras(m)
+
+    def fwd(m, x, *_):
+        mask = random_mask(*x.shape[:3]) if cfg["mask"] else None
+        out = m(x, mask=mask)
+        return {"outputs": (out,), "inputs": {"mask": mask.to(torch.uint8)} if mask is not None else {}}
+
+    return m, fwd
+
+
+def af2_evoformer(cfg):
+    af = alphafold2_classes()
+    m = af["EvoformerBlock"](
+        dim=cfg["dim"], seq_len=cfg["shape"][1], heads=cfg["heads"], dim_head=cfg["dim_head"],
+        attn_dropout=0.0, ff_dropout=0.0, global_column_attn=cfg["global_column_attn"],
+    )
+    perturb_extras(m, std=0.1)  # output projections, gates and transitions start at zero / identity
+
+    def fwd(m, x, *_):
+        b, n, _, d = x.shape
+        msa = torch.randn(b, cfg["msa_rows"], n, d)
+        mask = random_mask(b, n, n) if cfg["mask"] else None
+        msa_mask = random_mask(b, cfg["msa_rows"], n) if cfg["mask"] else None
+        x_out, m_out, *_ = m((x, msa, mask, msa_mask))
+        inputs = {"msa": msa}
+        if mask is not None:
+            inputs.update(mask=mask.to(torch.uint8), msa_mask=msa_mask.to(torch.uint8))
+        return {"outputs": (x_out, m_out), "inputs": inputs}
+
+    return m, fwd
+
+
+def ipa_block(cfg):
+    from invariant_point_attention import IPABlock
+
+    m = IPABlock(
+        dim=cfg["dim"], heads=cfg["heads"], post_norm=cfg["post_norm"], scalar_key_dim=8, scalar_value_dim=8,
+        point_key_dim=4, point_value_dim=4, pairwise_repr_dim=cfg["pairwise_repr_dim"],
+    )
+    perturb_extras(m)
+
+    def fwd(m, x, mask, *_):
+        b, n, _ = x.shape
+        rot, trans = random_frames(b, n)
+        pair = torch.randn(b, n, n, cfg["pairwise_repr_dim"])
+        out = m(x, pairwise_repr=pair, rotations=rot, translations=trans, mask=mask)
+        return {"outputs": (out,), "inputs": {"rotations": rot, "translations": trans, "pairwise": pair}}
+
+    return m, fwd
+
+
+def ipa_transformer(cfg):
+    install_pytorch3d_stand_in()
+    from invariant_point_attention import IPATransformer
+
+    m = IPATransformer(
+        dim=cfg["dim"], depth=cfg["depth"], predict_points=cfg["predict_points"], heads=cfg["heads"],
+        scalar_key_dim=8, scalar_value_dim=8, point_key_dim=4, point_value_dim=4,
+        pairwise_repr_dim=cfg["pairwise_repr_dim"],
+    )
+    perturb_extras(m)
+
+    def fwd(m, x, *_):
+        b, n, _ = x.shape
+        pair = torch.randn(b, n, n, cfg["pairwise_repr_dim"])
+        out = m(x, pairwise_repr=pair)
+        return {"outputs": out if isinstance(out, tuple) else (out,), "inputs": {"pairwise": pair}}
+
+    return m, fwd
+
+
 BUILDERS = {
     "mha": x_transformers_attention,
     "memory_efficient": memory_efficient,
@@ -674,6 +793,10 @@ BUILDERS = {
     "af2_axial": af2_axial,
     "af2_triangle_mult": af2_triangle_mult,
     "ipa": ipa,
+    "af2_outer_mean": af2_outer_mean,
+    "af2_evoformer": af2_evoformer,
+    "ipa_block": ipa_block,
+    "ipa_transformer": ipa_transformer,
 }
 
 # ---------------------------------------------------------------------------- cases
@@ -840,6 +963,17 @@ CASES = {
     # invariant-point-attention (random rigid frames are generated inputs)
     "ipa": dict(module="ipa", n=10, masked_tail=3, pairwise=True, pairwise_repr_dim=12, scalar_key_dim=8, scalar_value_dim=8, point_key_dim=4, point_value_dim=3, dim=DIM, heads=4),
     "ipa_no_pairwise": dict(module="ipa", n=10, masked_tail=0, pairwise=False, scalar_key_dim=16, scalar_value_dim=16, point_key_dim=4, point_value_dim=4, dim=DIM, heads=2),
+    # alphafold2-pytorch OuterMean (`shape` = MSA) and EvoformerBlock (`shape` = pair; MSA generated);
+    # outputs: updated pair (and MSA)
+    "af2_outer_mean": dict(module="af2_outer_mean", shape=[2, 3, 5, DIM], masked_tail=0, hidden_dim=16, mask=False, dim=DIM, heads=1),
+    "af2_outer_mean_masked": dict(module="af2_outer_mean", shape=[2, 4, 5, DIM], masked_tail=0, hidden_dim=DIM, mask=True, dim=DIM, heads=1),
+    "af2_evoformer": dict(module="af2_evoformer", shape=[2, 5, 5, DIM], masked_tail=0, msa_rows=3, global_column_attn=False, mask=True, **H),
+    "af2_evoformer_global_column": dict(module="af2_evoformer", shape=[1, 4, 4, DIM], masked_tail=0, msa_rows=2, global_column_attn=True, mask=False, **H),
+    # invariant-point-attention IPABlock and IPATransformer (pytorch3d stand-in, see install_pytorch3d_stand_in)
+    "ipa_block_post_norm": dict(module="ipa_block", n=8, masked_tail=2, post_norm=True, pairwise_repr_dim=12, dim=DIM, heads=4),
+    "ipa_block_pre_norm": dict(module="ipa_block", n=8, masked_tail=0, post_norm=False, pairwise_repr_dim=8, dim=DIM, heads=2),
+    "ipa_transformer": dict(module="ipa_transformer", n=7, masked_tail=0, depth=3, predict_points=False, pairwise_repr_dim=8, dim=DIM, heads=2),
+    "ipa_transformer_points": dict(module="ipa_transformer", n=7, masked_tail=0, depth=2, predict_points=True, pairwise_repr_dim=8, dim=DIM, heads=2),
 }
 
 
