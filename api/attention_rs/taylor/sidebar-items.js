@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["second_taylor_expansion"],"struct":["TaylorConfig","TaylorSeriesLinearAttn"]};

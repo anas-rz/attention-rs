@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["quaternion_multiply","quaternion_to_matrix"],"struct":["InvariantPointAttention","IpaBlock","IpaConfig","IpaTransformer"],"type":["IpaTransformerOutput"]};

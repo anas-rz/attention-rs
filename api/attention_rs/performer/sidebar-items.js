@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["Stabilizer"],"fn":["default_nb_features","favor_causal_linear_attention","favor_linear_attention","gaussian_orthogonal_random_matrix","softmax_kernel"],"struct":["FastAttention","PerformerAttention"]};

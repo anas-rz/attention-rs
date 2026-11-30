@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"struct":["AxialAttention","EvoformerBlock","FeedForward","MsaAttentionBlock","OuterMean","PairwiseAttentionBlock","TriangleMultiplicativeModule"]};

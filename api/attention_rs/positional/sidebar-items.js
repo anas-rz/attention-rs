@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["RotaryLayout"],"fn":["alibi_bias","alibi_slopes","rotate_half","rotate_half_interleaved","t5_relative_position_bucket"],"struct":["DynamicPositionBias","RelativePositionBias","RotaryEmbedding"]};
