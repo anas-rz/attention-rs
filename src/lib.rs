@@ -36,6 +36,10 @@
 //! | [`block_recurrent::BlockRecurrentAttention`] | Hutchins 2022 | `block-recurrent-transformer-pytorch` |
 //! | [`alphafold::AxialAttention`], [`alphafold::TriangleMultiplicativeModule`] | Jumper 2021 (AlphaFold2) | `alphafold2-pytorch` |
 //! | [`ipa::InvariantPointAttention`] | Jumper 2021 (AlphaFold2) | `invariant-point-attention` |
+//! | [`alphafold::EvoformerBlock`] and its parts ([`alphafold::OuterMean`], [`alphafold::PairwiseAttentionBlock`], [`alphafold::MsaAttentionBlock`]) | Jumper 2021 (AlphaFold2) | `alphafold2-pytorch` |
+//! | [`ipa::IpaBlock`], [`ipa::IpaTransformer`] | Jumper 2021 (AlphaFold2) | `invariant-point-attention` |
+//!
+//! Guides, checkpoint loading and the parity log: <https://anas-rz.github.io/attention-rs/>.
 
 pub mod agent;
 pub mod alphafold;

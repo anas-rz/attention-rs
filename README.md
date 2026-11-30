@@ -3,6 +3,10 @@
 Attention mechanisms in Rust on [candle](https://github.com/huggingface/candle), ported from
 [Phil Wang (lucidrains)](https://github.com/lucidrains)'s PyTorch implementations.
 
+**Documentation:** <https://anas-rz.github.io/attention-rs/>. It has a guide for each module
+family, notes on loading checkpoints, and the rustdoc API reference. It is built from
+[docs/](docs/) with MkDocs.
+
 ```rust
 use attention_rs::prelude::*;
 use candle_core::{DType, Device, Tensor};
@@ -26,6 +30,7 @@ optional `(batch, seq)` `u8` key mask (`1` = keep). Parameter names follow lucid
 
 ## Implemented
 
+<!-- --8<-- [start:implemented] -->
 | Module | Paper | lucidrains repo | Causal | Mask |
 |---|---|---|---|---|
 | `mha::Attention` — MHA / MQA / GQA, RoPE, ALiBi, T5 and dynamic position bias, cross-attn, plus x-transformers options: QK-norm, memory kv, zero kv, talking heads, sparse top-k, logit soft-clamp, head scale, value/output gates, attention sinks, multi-latent attention (latent q/kv, decoupled RoPE) | Vaswani '17, Shazeer '19, Ainslie '23 | `x-transformers` | ✅ | ✅ |
@@ -64,6 +69,7 @@ optional `(batch, seq)` `u8` key mask (`1` = keep). Parameter names follow lucid
 
 \* Causal masking applies inside clusters/chunks, but which cluster or chunk a token lands in depends on
 the whole sequence, so these are not strictly causal (see "Content-based routing" below).
+<!-- --8<-- [end:implemented] -->
 
 Weight names and shapes match the PyTorch `state_dict`s, so lucidrains checkpoints load directly
 through `VarBuilder` (including Performer's `fast_attention.projection_matrix` and Nyström's
@@ -71,6 +77,7 @@ Conv2d-shaped `res_conv.weight`).
 
 ### Conventions matched to lucidrains
 
+<!-- --8<-- [start:conventions] -->
 - **GQA/MQA** repeats kv heads as `(r kvh)`: query head `i` uses kv head `i % kv_heads`, as in
   x-transformers (not the HF/Llama `i / n_rep` order).
 - **RoPE in `mha::Attention`** follows x-transformers: interleaved pairs, rotating `dim_head / 2`
@@ -84,9 +91,11 @@ Conv2d-shaped `res_conv.weight`).
 - **Talking-heads weights** are stored as `attend.*_softmax_talking_heads.weight` `(h, h, 1, 1)`.
   x-transformers initialises them to the identity; candle has no `dirac_` init, so a fresh `VarMap`
   gives zeros. Set them to the identity yourself when training from scratch.
+<!-- --8<-- [end:conventions] -->
 
 ### Content-based routing (Sinkhorn, Routing, Reformer)
 
+<!-- --8<-- [start:routing] -->
 These match PyTorch exactly, including properties of the original designs worth knowing:
 
 - **Masked tokens still route.** Sinkhorn's sort net, Routing's k-means assignment and Reformer's
@@ -104,9 +113,11 @@ These match PyTorch exactly, including properties of the original designs worth 
   generator records PyTorch's and the test passes them in.
 - **Routing's centroids** are an EMA-updated buffer during training; here they are loaded as fixed
   weights (`global_attn.kmeans.means`), as at inference. The commitment loss is not computed.
+<!-- --8<-- [end:routing] -->
 
 ### Deliberate deviations
 
+<!-- --8<-- [start:deviations] -->
 - **Performer, causal:** performer-pytorch stabilizes key features with a max over the whole
   sequence. Together with the `+eps` term, that lets future tokens affect past outputs. By default
   causal keys here are unshifted. `fast_attention_mut().set_causal_key_stabilizer(Stabilizer::PerSequence)`
@@ -144,6 +155,7 @@ These match PyTorch exactly, including properties of the original designs worth 
   reproduces this (it matters for loading trained weights); the unmasked path is a plain mean.
 - **Local attention, non-multiple lengths:** keys in the autopadded tail are always masked;
   local-attention only masks them when a key mask is passed.
+<!-- --8<-- [end:deviations] -->
 
 ## Tests
 
@@ -175,6 +187,7 @@ To add a case, add it to `CASES` in [parity/generate.py](parity/generate.py) and
 
 ### Parity test log
 
+<!-- --8<-- [start:parity-log] -->
 Last run: 2026-11-27, torch 2.14.0+cpu, f32 on CPU, batch 2, `dim = 32`, 4 heads × 8 dims (unless a case
 says otherwise). Tolerance is `1e-5 + 1e-4 · max|torch|`. Result: **124 / 124 cases pass**
 (148 outputs compared), worst difference 1.9e-05 (on block-recurrent states of magnitude ~23, i.e. ~1e-6
@@ -340,8 +353,10 @@ the Rust helpers are additionally checked against the rotation algebra by a prop
 Long-Short cases wrap rotary-embedding-torch to drop the `cache_key` argument those packages still
 pass (removed in rotary-embedding-torch 0.9). The causal Performer
 case runs with `Stabilizer::PerSequence` so it matches PyTorch exactly.
+<!-- --8<-- [end:parity-log] -->
 
 **Property tests** ([tests/attention.rs](tests/attention.rs)):
+<!-- --8<-- [start:property-tests] -->
 - memory-efficient attention gives the same result as standard attention (causal and masked);
 - local attention with a full-size window gives the same result as full attention, and with a small
   window only sees its window;
@@ -360,6 +375,7 @@ case runs with `Stabilizer::PerSequence` so it matches PyTorch exactly.
   along, equal one call;
 - for every module with masks (including ISAB and bidirectional cross-attention), changing masked
   tokens doesn't change the outputs at kept positions (except the content-routed modules, see above);
+<!-- --8<-- [end:property-tests] -->
 
 ## Adding a new attention type
 

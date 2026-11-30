@@ -1,5 +1,6 @@
 # Workflow: adding a new attention type
 
+<!-- --8<-- [start:steps] -->
 ## Setup (once)
 
 ```sh
@@ -41,7 +42,8 @@ parity/.venv/bin/python parity/generate.py
 
    - if it fails, go back to step 2
 
-7. **Update README.md:** the Implemented table, any deviations, and the parity test log.
+7. **Update the docs:** in README.md, the Implemented table, any deviations, and the parity test
+   log (the docs site includes these sections). Add the module to its page in `docs/modules/`.
 
 8. **Check and commit:**
 
@@ -50,3 +52,4 @@ parity/.venv/bin/python parity/generate.py
    ```
 
    Don't commit `parity/fixtures/`, `parity/.venv/` or `parity/*.log` (they are git-ignored).
+<!-- --8<-- [end:steps] -->

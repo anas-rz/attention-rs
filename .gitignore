@@ -6,3 +6,8 @@ parity/fixtures/
 parity/*.log
 __pycache__/
 *.pyc
+
+# Docs: built site and the rustdoc copy (see docs/contributing.md)
+site/
+docs/api/
+.venv-docs/

@@ -1,0 +1,83 @@
+site_name: attention-rs
+site_description: Attention mechanisms in Rust on candle, ported from lucidrains' PyTorch implementations and checked against them.
+site_url: https://anas-rz.github.io/attention-rs/
+repo_url: https://github.com/anas-rz/attention-rs
+repo_name: anas-rz/attention-rs
+edit_uri: edit/main/docs/
+
+theme:
+  name: material
+  features:
+    - content.code.copy
+    - content.action.edit
+    - navigation.sections
+    - navigation.top
+    - navigation.footer
+    - search.highlight
+    - toc.follow
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: deep orange
+      toggle:
+        icon: material/weather-night
+        name: Dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: deep orange
+      toggle:
+        icon: material/weather-sunny
+        name: Light mode
+
+# rustdoc output (copied to docs/api/ in CI) includes a font license as .md; it isn't a nav page.
+not_in_nav: |
+  /api/
+
+# --strict turns these warnings into failures.
+validation:
+  omitted_files: warn
+  absolute_links: warn
+  unrecognized_links: warn
+  anchors: warn
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - def_list
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.details
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.inlinehilite
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  # Sections of README.md are included with --8<-- so that the README stays the single source.
+  - pymdownx.snippets:
+      base_path: ["."]
+      check_paths: true
+
+nav:
+  - Home: index.md
+  - Getting started: getting-started.md
+  - Concepts: concepts.md
+  - Modules:
+      - Multi-head attention: modules/mha.md
+      - Efficient attention: modules/efficient.md
+      - Content-based sparse attention: modules/sparse.md
+      - Memory and recurrence: modules/recurrence.md
+      - Latent and cross-attention: modules/latent.md
+      - Vision and video: modules/vision.md
+      - AlphaFold2: modules/alphafold.md
+      - Building blocks: modules/building-blocks.md
+  - Checkpoints: checkpoints.md
+  - Differences from PyTorch: deviations.md
+  - Testing: testing.md
+  - Parity log: parity-log.md
+  - Contributing: contributing.md
+  - API reference: api.md
