@@ -40,6 +40,13 @@ validation:
   unrecognized_links: warn
   anchors: warn
 
+# The attention explorer (visualizer.md). The scripts do nothing on pages without its container.
+extra_css:
+  - assets/attention-viz/viz.css
+extra_javascript:
+  - assets/attention-viz/core.js
+  - assets/attention-viz/modules.js
+
 markdown_extensions:
   - admonition
   - attr_list
@@ -66,6 +73,7 @@ nav:
   - Home: index.md
   - Getting started: getting-started.md
   - Concepts: concepts.md
+  - Attention explorer: visualizer.md
   - Modules:
       - Multi-head attention: modules/mha.md
       - Efficient attention: modules/efficient.md

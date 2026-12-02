@@ -68,7 +68,8 @@ it. See [Concepts](concepts.md#masks) for what masking does.
 
 ## Choosing a module
 
-Every module page starts with a summary of when to use each mechanism. In short:
+Every module page starts with a summary of when to use each mechanism, and the
+[Attention explorer](visualizer.md) shows each one interactively. In short:
 
 - **Exact attention:** [`Attention`](modules/mha.md) (MHA/MQA/GQA/MLA with the x-transformers
   options), or [`MemoryEfficientAttention`](modules/efficient.md#memory-efficient-attention) when

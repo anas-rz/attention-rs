@@ -43,6 +43,7 @@ let y = attn.forward(&x, None)?; // (2, 128, 512)
 |---|---|
 | add the crate and run a first module | [Getting started](getting-started.md) |
 | understand shapes, masks, causality and naming | [Concepts](concepts.md) |
+| see how each attention type works, interactively | the [Attention explorer](visualizer.md) |
 | pick a mechanism | the [Modules](modules/mha.md) pages |
 | train in PyTorch and serve from Rust | [From PyTorch to Rust](bridge.md) |
 | load a PyTorch checkpoint | [Checkpoints](checkpoints.md) |
