@@ -4,35 +4,28 @@ hide:
   - toc
 ---
 
-# Attention explorer
+<div class="ar-page-banner" markdown="0">
+  <div>
+    <div class="ar-eyebrow">42 Interactive Mechanisms · 100% Client-Side Offline Lab</div>
+    <h1>Attention Explorer</h1>
+    <p>Don't take a paper's word for it — type your own sentence, adjust temperature τ, compare any two mechanisms side-by-side, inspect BertViz token arcs, or test your intuition in Quiz Mode.</p>
+  </div>
+  <div>
+    <a class="ar-cta" href="../models/">🗺️ Real-World Model Atlas →</a>
+  </div>
+</div>
 
-**Don't take a paper's word for it — poke, break, and compare all 42 attention mechanisms live in 10 seconds.**
+??? tip "Four 30-second experiments to try right now (plus offline download)"
 
-An interactive, **100% offline** engineering lab covering every mechanism in `attention-rs` —
-from vanilla MHA and classic efficient approximations to **Amazon Ergo's 3:1 Hybrid SWA + Global
-NoPE**, **DeepSeek MLA**, **Differential Attention**, **Gated DeltaNet / GLA**, **MMDiT**,
-**FlexAttention**, **PagedAttention**, **Varlen**, and **FlashDecoding + INT8 KV**.
-
-### Four 30-second experiments to try right now
-
-1. **Watch noise vanish:** pick **Differential Attention** and drag the `λ` slider while watching
-   the negative-to-positive diverging heatmap cancel background attention clutter.
-2. **Break it with your own words:** type a custom sentence (or click **Echo / Code / Recall**),
-   drag **Softmax Temperature `τ`** from `0.2×` to `3.0×`, and switch on **🌈 Token arcs** to see
-   live row entropy (bits) and sparsity %.
-3. **Settle an architecture debate:** hit **⚖️ Compare two** and put **Multi-Head Attention** next
-   to **Native Sparse Attention (NSA)** or **FlexAttention** on the exact same tokens — inspect
-   synchronized hover, L1 weight diff, and the `n = 16k` compute ratio.
-4. **Test your intuition:** click **🎯 Quiz me!** and see if you can hit a 5-streak identifying
-   mystery attention patterns blind. (Or hit **🎲 Surprise me** to discover an obscure paper.)
-
-!!! tip "Take it completely offline — zero server, zero dependencies"
-
-    Everything runs in pure client-side JavaScript and inline SVG. Clone the repo and double-click
-    `docs/assets/attention-viz/offline.html` in any browser to use this lab on a plane or share it
-    with your team — or jump straight in below! Want to see which real-world models use each
-    mechanism (with a live `4K–1M` KV cache calculator)? Open the
-    **[Real-world model atlas](models.md)**.
+    1. **Watch noise vanish:** pick **Differential Attention** and drag the `λ` slider while watching
+       the negative-to-positive diverging heatmap cancel background attention clutter.
+    2. **Break it with your own words:** type a custom sentence (or click **Echo / Code / Recall**),
+       drag **Softmax Temperature `τ`** from `0.2×` to `3.0×`, and switch on **🌈 Token arcs** to see
+       live row entropy (bits) and sparsity %.
+    3. **Settle an architecture debate:** hit **⚖️ Compare two** and put **Multi-Head Attention** next
+       to **Amazon Ergo (Hybrid SWA + NoPE)** or **DeepSeek MLA** on the exact same tokens.
+    4. **Test your intuition:** click **🎯 Quiz me!** and try to hit a 5-streak blind — or double-click
+       `docs/assets/attention-viz/offline.html` locally with zero server or internet!
 
 <div id="attention-viz" class="av-host">
   <noscript>

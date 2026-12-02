@@ -37,7 +37,7 @@ Most Rust attention snippets stop at a toy `Q @ K^T` demo — and shipping Pytho
 | Naive `O(n²)` causal linear scans that crawl on long contexts | **Chunkwise parallel causal scan:** **86.6× faster than earlier Rust** and **~14× faster than PyTorch CPU** at `n = 4096` (`160.9 ms` vs `2,237.2 ms`, verified `max_diff = 1.31e-6`) |
 | Wonder whether `backward()` silently drops gradients | **Central finite-difference autograd tests** across 8 core modules (automatically switching out of Candle's non-differentiable `softmax_last_dim` when `track_op()` is active) |
 
-**Radical honesty:** Every deliberate divergence from PyTorch (including upstream bugs we fixed vs. reproduced for checkpoint compatibility) is documented upfront in [Differences from PyTorch](https://anas-rz.github.io/attention-rs/deviations/), and our [Benchmarks](https://anas-rz.github.io/attention-rs/benchmarks/) report both where Rust wins decisively (causal linear, small-`n` GPU dispatch, single-binary serving) and where PyTorch MKL / cuBLAS eager `f32` is still faster.
+**Parity notes & benchmarks:** Every deliberate divergence from PyTorch (including upstream bugs fixed vs. preserved for checkpoint compatibility) is documented in [Differences from PyTorch](https://anas-rz.github.io/attention-rs/deviations/), and [Benchmarks](https://anas-rz.github.io/attention-rs/benchmarks/) report full reproducible Rust vs. PyTorch timings across CPU and GPU.
 
 ## Pick your attention in 10 seconds
 

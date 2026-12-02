@@ -4,30 +4,16 @@ hide:
   - toc
 ---
 
-# Real-world model attention atlas
-
-**What attention mechanisms do real frontier models actually ship with?**
-
-Explore **28 open-weight and published foundation models** — from **Amazon Ergo (1.1T MoE, 3:1
-SWA + Global NoPE)**, **DeepSeek-V3/R1 (MLA)**, **Llama 3.1 / Llama 4**, **Qwen3 / Qwen3-Next**,
-**Gemma 2 / 3**, and **OpenAI gpt-oss** to **FLUX.1 / SD3**, **SegFormer**, **TimeSformer**, and
-**AlphaFold2** — complete with:
-
-- **⚡ Live KV-Cache Simulator:** slide context length from `4K` to `1M` and toggle `BF16` / `INT8`
-  / `FP32` to see exactly why modern models moved from MHA → GQA → Sliding Windows → MLA & Hybrid
-  DeltaNet;
-- **📋 One-click `attention-rs` Rust recipes:** click any model card to copy the exact Rust
-  configuration that reproduces its attention layer;
-- **⚖️ Side-by-side comparison & KV Leaderboard:** pit any two models against each other (try
-  *Llama 3.1 70B vs. DeepSeek-V3*) or jump straight into the
-  [Attention explorer](visualizer.md) to visualize its exact mechanism interactively.
-
-!!! tip "100% offline-capable & based on verified public specs"
-
-    All specs come from official technical reports and released `config.json` files. Open-weight
-    models are badged **Open Weights**; architecture-only papers are badged **Paper**. After
-    cloning, you can also open `docs/assets/model-atlas/offline.html` directly in your browser with
-    no server or internet connection.
+<div class="ar-page-banner" markdown="0">
+  <div>
+    <div class="ar-eyebrow">28 Real-World Models · Verified Public Specs · Live 4K–1M KV Calculator</div>
+    <h1>Real-World Model Attention Atlas</h1>
+    <p>See what Amazon Ergo 1.1T, DeepSeek-V3/R1, Llama 3.1/4, Qwen3-Next, Gemma 3, gpt-oss, FLUX.1, and AlphaFold2 actually ship with — simulate their KV cache live and copy their exact <code>attention-rs</code> Rust config.</p>
+  </div>
+  <div>
+    <a class="ar-cta ar-cta--primary" href="../studio/">🧩 Build Your Own in Studio →</a>
+  </div>
+</div>
 
 <div id="model-atlas">
   <noscript>

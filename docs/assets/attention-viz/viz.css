@@ -1,35 +1,35 @@
 /* Attention explorer (docs/visualizer.md). Colours: one fixed hue per meaning, light and dark steps. */
 
 .av {
-  --av-c1: #257de0; /* exact */
-  --av-c2: #f47230; /* window */
-  --av-c3: #00b894; /* summary */
-  --av-c4: #f2a600; /* memory */
-  --av-c5: #ee7fac; /* routed */
-  --av-c6: #008a17; /* special */
-  --av-c7: #6a4ce2; /* kernel */
-  --av-c8: #ec4647; /* bias */
-  --av-empty: rgba(11, 11, 11, 0.06);
-  --av-ink: var(--md-default-fg-color, #191919);
-  --av-ink2: var(--md-default-fg-color--light, #666);
-  --av-line: var(--md-default-fg-color--lightest, #e7e7e7);
-  --av-surface: var(--md-default-bg-color, #fff);
-  --av-raised: var(--md-code-bg-color, #f5f5f5);
-  --av-accent: var(--md-primary-fg-color, #ff5722);
-  font-size: 0.72rem;
-  line-height: 1.45;
+  --av-c1: #2563eb; /* exact */
+  --av-c2: #ea580c; /* window */
+  --av-c3: #0d9488; /* summary */
+  --av-c4: #d97706; /* memory */
+  --av-c5: #db2777; /* routed */
+  --av-c6: #059669; /* special */
+  --av-c7: #7c3aed; /* kernel */
+  --av-c8: #dc2626; /* bias */
+  --av-empty: rgba(15, 23, 42, 0.055);
+  --av-ink: var(--ar-ink, #111827);
+  --av-ink2: var(--ar-ink-2, #4b5563);
+  --av-line: var(--ar-border, #e5e7eb);
+  --av-surface: var(--ar-surface, #ffffff);
+  --av-raised: var(--ar-raised, #f8f9fb);
+  --av-accent: var(--ar-accent, #ea580c);
+  font-size: 0.8rem;
+  line-height: 1.5;
   color: var(--av-ink);
 }
 [data-md-color-scheme="slate"] .av {
-  --av-c1: #338ced;
-  --av-c2: #e76624;
-  --av-c3: #00a888;
-  --av-c4: #d28e05;
-  --av-c5: #e24d8b;
-  --av-c6: #0aac23;
-  --av-c7: #9887ef;
-  --av-c8: #eb6263;
-  --av-empty: rgba(255, 255, 255, 0.07);
+  --av-c1: #60a5fa;
+  --av-c2: #fb923c;
+  --av-c3: #2dd4bf;
+  --av-c4: #fbbf24;
+  --av-c5: #f472b6;
+  --av-c6: #34d399;
+  --av-c7: #a78bfa;
+  --av-c8: #f87171;
+  --av-empty: rgba(255, 255, 255, 0.065);
 }
 
 .av .c-exact { --cat: var(--av-c1); }
@@ -378,3 +378,36 @@
   .av svg [class*="c-"] { fill: CanvasText; }
   .av-swatch { background: CanvasText; }
 }
+
+/* Editorial polish overrides aligned with docs/assets/theme.css */
+.av-playground {
+  border-radius: 14px !important;
+  border: 1px solid var(--av-line) !important;
+  background: var(--av-raised) !important;
+  padding: 0.9rem 1.05rem !important;
+  box-shadow: var(--ar-shadow-sm, 0 1px 2px rgba(15, 23, 42, 0.04));
+}
+.av-card {
+  border-radius: 10px !important;
+  padding: 0.48rem 0.55rem !important;
+  transition: transform 0.12s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+}
+.av-card:hover { transform: translateY(-1px); box-shadow: var(--ar-shadow-sm, 0 2px 6px rgba(15, 23, 42, 0.06)); }
+.av-card.is-active {
+  background: var(--ar-accent-soft, rgba(234, 88, 12, 0.07));
+  border-color: var(--av-accent) !important;
+  box-shadow: 0 0 0 1.5px var(--av-accent);
+}
+.av-detail {
+  background: var(--av-surface);
+  border: 1px solid var(--av-line) !important;
+  border-top: 3px solid var(--av-accent) !important;
+  border-radius: 14px;
+  padding: 1.15rem 1.25rem !important;
+  box-shadow: var(--ar-shadow-md, 0 8px 24px -6px rgba(15, 23, 42, 0.08));
+}
+.av-btn, .av-chip, .av-tab, .av-search, .av-select {
+  border-radius: 8px;
+  transition: border-color 0.12s ease, background 0.12s ease;
+}
+.av-chip, .av-tab { border-radius: 999px; }

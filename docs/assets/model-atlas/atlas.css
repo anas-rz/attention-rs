@@ -2,32 +2,32 @@
  * Inherits MkDocs Material light/dark CSS variables automatically. */
 
 .ma {
-  --ma-ink: var(--md-default-fg-color, #191919);
-  --ma-ink2: var(--md-default-fg-color--light, #5f6672);
-  --ma-line: var(--md-default-fg-color--lightest, #e2e5ea);
-  --ma-surface: var(--md-default-bg-color, #ffffff);
-  --ma-raised: var(--md-code-bg-color, #f5f6f8);
-  --ma-accent: var(--md-primary-fg-color, #ff5722);
-  --ma-blue: #257de0;
-  --ma-orange: #f47230;
-  --ma-teal: #00a888;
-  --ma-purple: #6a4ce2;
-  --ma-green: #0a943a;
-  --ma-pink: #d9468f;
-  --ma-amber: #d98a00;
-  font-size: 0.78rem;
-  line-height: 1.48;
+  --ma-ink: var(--ar-ink, #111827);
+  --ma-ink2: var(--ar-ink-2, #4b5563);
+  --ma-line: var(--ar-border, #e5e7eb);
+  --ma-surface: var(--ar-surface, #ffffff);
+  --ma-raised: var(--ar-raised, #f8f9fb);
+  --ma-accent: var(--ar-accent, #ea580c);
+  --ma-blue: #2563eb;
+  --ma-orange: #ea580c;
+  --ma-teal: #0d9488;
+  --ma-purple: #7c3aed;
+  --ma-green: #059669;
+  --ma-pink: #db2777;
+  --ma-amber: #d97706;
+  font-size: 0.82rem;
+  line-height: 1.5;
   color: var(--ma-ink);
 }
 
 [data-md-color-scheme="slate"] .ma {
-  --ma-blue: #4ea1ff;
-  --ma-orange: #ff8547;
-  --ma-teal: #14c9a5;
-  --ma-purple: #9e8bff;
-  --ma-green: #2bc460;
+  --ma-blue: #60a5fa;
+  --ma-orange: #fb923c;
+  --ma-teal: #2dd4bf;
+  --ma-purple: #a78bfa;
+  --ma-green: #34d399;
   --ma-pink: #f472b6;
-  --ma-amber: #f5b025;
+  --ma-amber: #fbbf24;
 }
 
 /* ------------------------------------------------------------------ top bar & KV simulator */
@@ -523,4 +523,23 @@
     grid-template-columns: 1fr auto;
   }
   .ma-rank-bar { grid-column: 1 / -1; }
+}
+
+/* Editorial polish aligned with docs/assets/theme.css */
+.ma-stat, .ma-sim, .ma-card, .ma-inspector {
+  border-radius: 12px;
+  box-shadow: var(--ar-shadow-sm, 0 1px 2px rgba(15, 23, 42, 0.04));
+}
+.ma-inspector {
+  border-radius: 14px;
+  padding: 1.25rem 1.35rem;
+  box-shadow: var(--ar-shadow-md, 0 8px 24px -6px rgba(15, 23, 42, 0.08));
+}
+.ma-card { padding: 0.9rem 1rem; }
+.ma-card:hover { box-shadow: var(--ar-shadow-md, 0 8px 20px -6px rgba(15, 23, 42, 0.08)); }
+.ma-btn, .ma-search, .ma-select { border-radius: 8px; }
+.ma-btn--primary {
+  background: linear-gradient(135deg, #ea580c 0%, #f97316 100%);
+  border-color: transparent;
+  box-shadow: 0 5px 14px -4px rgba(234, 88, 12, 0.42);
 }

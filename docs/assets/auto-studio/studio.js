@@ -1,6 +1,7 @@
-/* AutoTransformer Drag-and-Drop Studio — 100% client-side, zero dependencies.
- * Builds valid `attention-rs` ModelSpec JSON, Google Colab .ipynb notebooks,
- * ATDS v1 Python data-prep scripts, and Rust train/finetune/deploy code. */
+/* AutoTransformer Studio — Clean 3-Step Guided Drag-and-Drop AutoML UI
+ * Step 1: Choose Modality, Blueprint & Hardware
+ * Step 2: Visual Drag-and-Drop Block Canvas (progressive disclosure)
+ * Step 3: 1-Click Google Colab .ipynb, Rust Train/Deploy, ATDS v1 Data Prep & spec.json */
 
 (function () {
   "use strict";
@@ -8,15 +9,23 @@
   const COLAB_TEMPLATE_URL =
     "https://colab.research.google.com/github/anas-rz/attention-rs/blob/main/notebooks/auto_transformer_colab.ipynb";
 
+  const MODALITIES = [
+    { id: "text", icon: "📝", label: "Text / Code", sub: "Causal LM & reasoning" },
+    { id: "image", icon: "🖼️", label: "Image", sub: "Patchify ViT vision" },
+    { id: "audio", icon: "🎧", label: "Audio", sub: "Mel-spectrogram AST" },
+    { id: "video", icon: "🎬", label: "Video", sub: "Tubelet space-time" },
+    { id: "multimodal", icon: "✨", label: "Multimodal", sub: "Dual-stream MMDiT" },
+  ];
+
   const PALETTE_BLOCKS = [
-    { kind: "mha", title: "MHA / GQA / MQA", sub: "RoPE · QK-Norm · Softcap · Sinks" },
-    { kind: "mla", title: "DeepSeek MLA", sub: "Compressed c_kv + MlaCache" },
-    { kind: "local_swa", title: "Local Sliding Window", sub: "Capped O(W) KV ring buffer" },
-    { kind: "diff_attn", title: "Differential Attention", sub: "Dual-softmax noise cancellation" },
-    { kind: "gated_delta", title: "Gated DeltaNet / GLA", sub: "O(d²) constant recurrent state" },
-    { kind: "linear", title: "Chunkwise Linear Attn", sub: "O(n·d²) parallel scan (14× CPU)" },
-    { kind: "performer", title: "Performer (FAVOR+)", sub: "Orthogonal random kernel features" },
-    { kind: "mmdit", title: "MMDiT Dual-Stream", sub: "Joint text + image/audio attention" },
+    { kind: "mha", title: "MHA / GQA / MQA", sub: "RoPE · QK-Norm · Softcap" },
+    { kind: "mla", title: "DeepSeek MLA", sub: "Latent KV compression" },
+    { kind: "local_swa", title: "Local Sliding Window", sub: "Capped O(W) ring buffer" },
+    { kind: "diff_attn", title: "Differential Attention", sub: "Noise-cancelling dual-softmax" },
+    { kind: "gated_delta", title: "Gated DeltaNet", sub: "Constant O(d²) memory" },
+    { kind: "linear", title: "Chunkwise Linear", sub: "O(n·d²) parallel scan" },
+    { kind: "performer", title: "Performer (FAVOR+)", sub: "Random feature kernel" },
+    { kind: "mmdit", title: "MMDiT Dual-Stream", sub: "Joint two-modality attn" },
   ];
 
   function mkBlock(overrides) {
@@ -48,8 +57,10 @@
   const PRESETS = [
     {
       id: "amazon-ergo",
+      modality: "text",
       label: "Amazon Ergo (1.1T style)",
-      sub: "Text · 3:1 SWA+RoPE / Global NoPE · SqReLU MoE",
+      badge: "3:1 SWA + NoPE",
+      desc: "75% local sliding-window layers + 25% global NoPE layers with QK-Norm and Squared-ReLU MoE for 1M-token contexts.",
       spec: () => ({
         schema: "auto-transformer-v1",
         name: "amazon-ergo-auto",
@@ -74,36 +85,11 @@
       }),
     },
     {
-      id: "llama3",
-      label: "Llama 3.1 Decoder",
-      sub: "Text · Contiguous GQA · RoPE θ=500K · SwiGLU",
-      spec: () => ({
-        schema: "auto-transformer-v1",
-        name: "llama3-auto",
-        modality: "text",
-        task: "causal_lm",
-        dim: 64,
-        vocab_size: 256,
-        num_classes: 0,
-        in_channels: 0,
-        patch_size: 0,
-        n_mels: 0,
-        stream_a_dim: 64,
-        stream_b_dim: 64,
-        max_seq_len: 512,
-        final_norm: "rms_norm",
-        blocks: [
-          mkBlock({ attn: "mha", kv_heads: 2, rotary_theta: 500000 }),
-          mkBlock({ attn: "mha", kv_heads: 2, rotary_theta: 500000 }),
-          mkBlock({ attn: "mha", kv_heads: 2, rotary_theta: 500000 }),
-          mkBlock({ attn: "mha", kv_heads: 2, rotary_theta: 500000 }),
-        ],
-      }),
-    },
-    {
       id: "deepseek-mla",
+      modality: "text",
       label: "DeepSeek-V3 MLA",
-      sub: "Text · Latent KV compression + MoE",
+      badge: "~57× smaller KV",
+      desc: "Multi-Head Latent Attention compresses K/V into a low-rank latent with zero-decompression MlaCache + Sparse MoE.",
       spec: () => ({
         schema: "auto-transformer-v1",
         name: "deepseek-mla-auto",
@@ -128,9 +114,40 @@
       }),
     },
     {
+      id: "llama3",
+      modality: "text",
+      label: "Llama 3.1 Decoder",
+      badge: "Classic GQA",
+      desc: "Battle-tested HuggingFace contiguous GQA + high-base RoPE + RMSNorm + SwiGLU. Great for FlashAttn-2 & Metal SDPA.",
+      spec: () => ({
+        schema: "auto-transformer-v1",
+        name: "llama3-auto",
+        modality: "text",
+        task: "causal_lm",
+        dim: 64,
+        vocab_size: 256,
+        num_classes: 0,
+        in_channels: 0,
+        patch_size: 0,
+        n_mels: 0,
+        stream_a_dim: 64,
+        stream_b_dim: 64,
+        max_seq_len: 512,
+        final_norm: "rms_norm",
+        blocks: [
+          mkBlock({ attn: "mha", kv_heads: 2, rotary_theta: 500000 }),
+          mkBlock({ attn: "mha", kv_heads: 2, rotary_theta: 500000 }),
+          mkBlock({ attn: "mha", kv_heads: 2, rotary_theta: 500000 }),
+          mkBlock({ attn: "mha", kv_heads: 2, rotary_theta: 500000 }),
+        ],
+      }),
+    },
+    {
       id: "qwen3-next",
+      modality: "text",
       label: "Qwen3-Next Hybrid",
-      sub: "Text · 3:1 Gated DeltaNet + Full GQA",
+      badge: "O(d²) State",
+      desc: "3:1 Gated DeltaNet linear recurrence + full QK-Norm GQA. Constant memory on 75% of layers for ultra-fast edge & long-context decode.",
       spec: () => ({
         schema: "auto-transformer-v1",
         name: "qwen3-next-auto",
@@ -156,8 +173,10 @@
     },
     {
       id: "diff-transformer",
-      label: "Diff Transformer",
-      sub: "Text · Noise-cancelling dual-softmax",
+      modality: "text",
+      label: "Microsoft Diff Transformer",
+      badge: "Noise-Free",
+      desc: "Dual-softmax subtraction actively cancels attention noise for sharper retrieval and fewer hallucinations.",
       spec: () => ({
         schema: "auto-transformer-v1",
         name: "diff-transformer-auto",
@@ -182,8 +201,10 @@
     },
     {
       id: "vit",
+      modality: "image",
       label: "Vision Transformer (ViT)",
-      sub: "Image · Patchify Conv2d + QK-Norm MHA",
+      badge: "Patchify + QK-Norm",
+      desc: "Strided Conv2d patch stem + bidirectional QK-Norm MHA encoder with mean-pooled classification head.",
       spec: () => ({
         schema: "auto-transformer-v1",
         name: "vit-auto",
@@ -208,8 +229,10 @@
     },
     {
       id: "audio-ast",
+      modality: "audio",
       label: "Audio Spectrogram (AST)",
-      sub: "Audio · Mel-Patchify + Linear/MHA Hybrid",
+      badge: "Linear + MHA",
+      desc: "Mel-spectrogram patch stem + chunkwise linear & QK-Norm attention for speech, music, and sound event classification.",
       spec: () => ({
         schema: "auto-transformer-v1",
         name: "audio-ast-auto",
@@ -233,8 +256,10 @@
     },
     {
       id: "video-timesformer",
+      modality: "video",
       label: "Video Transformer",
-      sub: "Video · Tubelet Stem + Bidirectional MHA",
+      badge: "Tubelet 5D",
+      desc: "Processes (B, T, C, H, W) video clips into spatio-temporal patch sequences with QK-Norm attention.",
       spec: () => ({
         schema: "auto-transformer-v1",
         name: "video-transformer-auto",
@@ -258,8 +283,10 @@
     },
     {
       id: "mmdit",
+      modality: "multimodal",
       label: "FLUX / SD3 MMDiT",
-      sub: "Multimodal · Dual-Stream Joint Attention",
+      badge: "Dual-Stream",
+      desc: "Joint bidirectional attention across two distinct modalities (e.g. text + image/audio) with independent Q/K/V and per-stream QK-Norm.",
       spec: () => ({
         schema: "auto-transformer-v1",
         name: "mmdit-multimodal-auto",
@@ -286,27 +313,11 @@
   function estimateParams(spec) {
     const d = spec.dim || 64;
     let total = 0;
-    let active = 0;
-    // Stem + Head
-    if (spec.modality === "text") {
-      total += (spec.vocab_size || 256) * d;
-      active += (spec.vocab_size || 256) * d;
-    } else if (spec.modality === "image" || spec.modality === "video") {
-      const p = spec.patch_size || 4;
-      const c = spec.in_channels || 3;
-      total += c * p * p * d;
-      active += c * p * p * d;
-    } else if (spec.modality === "audio") {
-      const p = spec.patch_size || 4;
-      total += p * p * d;
-      active += p * p * d;
-    } else {
-      total += ((spec.stream_a_dim || d) + (spec.stream_b_dim || d)) * d;
-      active += ((spec.stream_a_dim || d) + (spec.stream_b_dim || d)) * d;
-    }
-    const outDim = spec.task === "causal_lm" ? spec.vocab_size || 256 : spec.num_classes || 4;
-    total += d * outDim;
-    active += d * outDim;
+    if (spec.modality === "text") total += (spec.vocab_size || 256) * d;
+    else if (spec.modality === "image" || spec.modality === "video") total += (spec.in_channels || 3) * (spec.patch_size || 4) ** 2 * d;
+    else if (spec.modality === "audio") total += (spec.patch_size || 4) ** 2 * d;
+    else total += ((spec.stream_a_dim || d) + (spec.stream_b_dim || d)) * d;
+    total += d * (spec.task === "causal_lm" ? spec.vocab_size || 256 : spec.num_classes || 4);
 
     for (const b of spec.blocks) {
       const inner = b.heads * b.dim_head;
@@ -316,30 +327,15 @@
         const lq = b.latent_q || Math.floor(d / 2);
         const lkv = b.latent_kv || Math.floor(d / 2);
         attnP = d * (lq + lkv) + lq * inner + lkv * (2 * inner) + inner * d;
-      } else if (b.attn === "mmdit") {
-        attnP = 2 * (d * 3 * inner + inner * d);
-      }
+      } else if (b.attn === "mmdit") attnP = 2 * (d * 3 * inner + inner * d);
       const h = d * (b.ffn_mult || 3);
-      let ffnTotal = 2 * d * h;
-      let ffnActive = ffnTotal;
-      if (b.ffn === "swiglu" || b.ffn === "geglu") {
-        ffnTotal = 3 * d * h;
-        ffnActive = ffnTotal;
-      } else if (b.ffn === "moe") {
-        const eh = Math.max(d, Math.floor(h / 2));
-        const E = b.moe_experts || 4;
-        const k = Math.min(b.moe_top_k || 2, E);
-        ffnTotal = d * E + (E + 1) * 2 * d * eh;
-        ffnActive = d * E + (k + 1) * 2 * d * eh;
-      }
-      if (spec.modality === "multimodal" && b.attn === "mmdit") {
-        ffnTotal *= 2;
-        ffnActive *= 2;
-      }
-      total += attnP + ffnTotal + 2 * d;
-      active += attnP + ffnActive + 2 * d;
+      let ffnP = 2 * d * h;
+      if (b.ffn === "swiglu" || b.ffn === "geglu") ffnP = 3 * d * h;
+      else if (b.ffn === "moe") ffnP = d * (b.moe_experts || 4) + ((b.moe_experts || 4) + 1) * 2 * d * Math.max(d, Math.floor(h / 2));
+      if (spec.modality === "multimodal" && b.attn === "mmdit") ffnP *= 2;
+      total += attnP + ffnP + 2 * d;
     }
-    return { total, active };
+    return total;
   }
 
   function fmtNum(n) {
@@ -349,33 +345,7 @@
     return String(n);
   }
 
-  function fmtBytes(b) {
-    if (b >= 1e9) return (b / 1e9).toFixed(2) + " GB";
-    if (b >= 1e6) return (b / 1e6).toFixed(1) + " MB";
-    if (b >= 1e3) return (b / 1e3).toFixed(1) + " KB";
-    return b + " B";
-  }
-
-  function estimateKv128k(spec) {
-    if (spec.task !== "causal_lm") return null;
-    const ctx = 131072;
-    let bytes = 0;
-    for (const b of spec.blocks) {
-      if (b.attn === "gated_delta" || b.attn === "linear" || b.attn === "performer") {
-        bytes += b.heads * b.dim_head * b.dim_head * 4;
-      } else if (b.attn === "mla") {
-        bytes += (b.latent_kv || Math.floor(spec.dim / 2)) * ctx * 2;
-      } else if (b.attn === "local_swa") {
-        bytes += 2 * (b.kv_heads || b.heads) * b.dim_head * Math.min(ctx, b.window_size || 512) * 2;
-      } else {
-        bytes += 2 * (b.kv_heads || b.heads) * b.dim_head * ctx * 2;
-      }
-    }
-    return bytes;
-  }
-
   function serializeSpec(spec) {
-    // Emit clean JSON matching `attention_rs::auto::ModelSpec::from_json_str`
     const out = {
       schema: "auto-transformer-v1",
       name: spec.name,
@@ -433,7 +403,7 @@
     println!("Deployed predictions: {:?}", preds);`;
 
     return `// Cargo.toml:
-// attention-rs = { git = "https://github.com/anas-rz/attention-rs" } # add features = ["cuda"] or ["metal"]
+// attention-rs = { git = "https://github.com/anas-rz/attention-rs" } # optional: features = ["cuda"] or ["metal"]
 // candle-core = "0.11.1"
 // candle-nn = "0.11.1"
 
@@ -451,38 +421,29 @@ fn main() -> Result<()> {
     let dev = Device::Cpu; // or Device::new_cuda(0)? / Device::new_metal(0)?
     let spec = ModelSpec::from_json_str(SPEC_JSON)?;
 
-    // 1. Load standardized ATDS v1 dataset (prepared by python/auto_transformer/prepare_data.py)
     let (_manifest, train_split) = DatasetSplit::load_from_dir("work/data", "train", &Device::Cpu)?;
     let (_, test_split) = DatasetSplit::load_from_dir("work/data", "test", &Device::Cpu)?;
 
-    // 2. Build & train your drag-and-drop Transformer
     let varmap = VarMap::new();
     let model = AutoTransformer::from_spec(spec.clone(), VarBuilder::from_varmap(&varmap, DType::F32, &dev))?;
     let report = train_model(&model, &varmap, &train_split, &TrainConfig {
-        epochs: 10,
-        batch_size: 16,
-        lr: 3e-3,
-        ..Default::default()
+        epochs: 10, batch_size: 16, lr: 3e-3, ..Default::default()
     }, &dev)?;
     println!("Trained {} params: loss {:.4} -> {:.4}",
         report.trainable_params, report.epoch_losses[0], report.epoch_losses.last().unwrap());
 
-    // 3. Evaluate & save self-describing .safetensors checkpoint (spec + weights in one file)
     let metrics = evaluate_model(&model, &test_split, 16, &dev)?;
     println!("Test loss: {:.4}, accuracy: {:?}", metrics.loss, metrics.accuracy);
     save_checkpoint("work/${spec.name}.safetensors", &spec, &varmap)?;
 
-    // 4. Fine-tune later (freeze stem + block 0) & deploy as a single native Rust binary
+    // Reload for selective fine-tuning (freeze stem + block 0) & single-binary deployment
     let (deployed, ft_vm) = load_checkpoint("work/${spec.name}.safetensors", DType::F32, &dev)?;
     let _ft = train_model(&deployed, &ft_vm, &train_split, &TrainConfig {
-        epochs: 3,
-        batch_size: 16,
-        lr: 1e-3,
+        epochs: 3, batch_size: 16, lr: 1e-3,
         freeze_prefixes: vec!["stem.".into(), "blocks.0.".into()],
         ..Default::default()
     }, &dev)?;
     save_checkpoint("work/${spec.name}_ft.safetensors", &deployed.spec, &ft_vm)?;
-
     ${deploySnippet}
     Ok(())
 }`;
@@ -491,17 +452,15 @@ fn main() -> Result<()> {
   function generateDataPrepCode(spec) {
     const mod = spec.modality;
     if (mod === "text") {
-      return `# ATDS v1 Data Prep Template — Text (Causal LM)
-# Run directly in Google Colab or locally:
-#   pip install safetensors numpy
-#   python prepare_data.py text --input your_corpus.txt --seq-len 64 --out work/data
+      return `# Standardized ATDS v1 Data Prep — Text (Causal LM)
+# CLI shortcut: python3 python/auto_transformer/prepare_data.py text --input corpus.txt --out work/data
 
 import json, numpy as np
 from pathlib import Path
 from safetensors.numpy import save_file
 
-raw = Path("your_corpus.txt").read_bytes() if Path("your_corpus.txt").exists() else (
-    b"Replace with any UTF-8 text, code repo, or tokenized dataset. " * 400
+raw = Path("corpus.txt").read_bytes() if Path("corpus.txt").exists() else (
+    b"attention-rs trains transformers in pure Rust on Colab or local GPUs. " * 300
 )
 ids = np.frombuffer(raw, dtype=np.uint8).astype(np.uint32)
 seq = 64
@@ -521,14 +480,13 @@ save_file({"input_ids": np.ascontiguousarray(x[split:]), "targets": np.ascontigu
 }, indent=2))`;
     }
     if (mod === "image") {
-      return `# ATDS v1 Data Prep Template — Image Classification (pixels: [N, C, H, W] F32 + labels: [N] U32)
-# CLI shortcut: python python/auto_transformer/prepare_data.py image --input ./images_by_class/ --size 32 --out work/data
+      return `# Standardized ATDS v1 Data Prep — Image Classification
+# CLI shortcut: python3 python/auto_transformer/prepare_data.py image --input ./images/ --size 32 --out work/data
 
 import json, numpy as np
 from pathlib import Path
 from safetensors.numpy import save_file
 
-# Replace with PIL image loading from your folders (shape: [N, ${spec.in_channels || 3}, H, W]):
 n, c, sz, k = 128, ${spec.in_channels || 3}, 16, ${spec.num_classes || 4}
 labels = (np.arange(n) % k).astype(np.uint32)
 pixels = np.random.default_rng(42).normal(0, 0.25, (n, c, sz, sz)).astype(np.float32)
@@ -544,8 +502,8 @@ save_file({"pixels": pixels[split:], "labels": labels[split:]}, str(out / "test.
 }, indent=2))`;
     }
     if (mod === "audio") {
-      return `# ATDS v1 Data Prep Template — Audio Spectrograms (spectrograms: [N, n_mels, frames] F32 + labels: [N] U32)
-# CLI shortcut: python python/auto_transformer/prepare_data.py audio --input ./wavs_by_class/ --n-mels ${spec.n_mels || 32} --frames 32 --out work/data
+      return `# Standardized ATDS v1 Data Prep — Audio Spectrograms
+# CLI shortcut: python3 python/auto_transformer/prepare_data.py audio --input ./wavs/ --n-mels ${spec.n_mels || 32} --out work/data
 
 import json, numpy as np
 from pathlib import Path
@@ -568,8 +526,8 @@ save_file({"spectrograms": specs[split:], "labels": labels[split:]}, str(out / "
 }, indent=2))`;
     }
     if (mod === "video") {
-      return `# ATDS v1 Data Prep Template — Video Clips (frames: [N, T, C, H, W] F32 + labels: [N] U32)
-# CLI shortcut: python python/auto_transformer/prepare_data.py video --synthetic --out work/data
+      return `# Standardized ATDS v1 Data Prep — Video Clips (frames: [N, T, C, H, W])
+# CLI shortcut: python3 python/auto_transformer/prepare_data.py video --synthetic --out work/data
 
 import json, numpy as np
 from pathlib import Path
@@ -591,8 +549,8 @@ save_file({"frames": frames[split:], "labels": labels[split:]}, str(out / "test.
     "num_classes": k, "splits": {"train": "train.safetensors", "test": "test.safetensors"}
 }, indent=2))`;
     }
-    return `# ATDS v1 Data Prep Template — Multimodal Dual-Stream (stream_a + stream_b + labels)
-# CLI shortcut: python python/auto_transformer/prepare_data.py multimodal --input pairs.npz --out work/data
+    return `# Standardized ATDS v1 Data Prep — Multimodal Dual-Stream (stream_a + stream_b)
+# CLI shortcut: python3 python/auto_transformer/prepare_data.py multimodal --input pairs.npz --out work/data
 
 import json, numpy as np
 from pathlib import Path
@@ -625,66 +583,65 @@ save_file({"stream_a": stream_a[split:], "stream_b": stream_b[split:], "labels":
       type === "markdown"
         ? { cell_type: "markdown", metadata: {}, source: lines }
         : { cell_type: "code", execution_count: null, metadata: {}, outputs: [], source: lines };
-
-    const nb = {
-      nbformat: 4,
-      nbformat_minor: 4,
-      metadata: {
-        colab: { name: `${spec.name}_colab.ipynb`, provenance: [] },
-        kernelspec: { display_name: "Python 3", name: "python3" },
+    return JSON.stringify(
+      {
+        nbformat: 4,
+        nbformat_minor: 4,
+        metadata: {
+          colab: { name: `${spec.name}_colab.ipynb`, provenance: [] },
+          kernelspec: { display_name: "Python 3", name: "python3" },
+        },
+        cells: [
+          cell("markdown", [
+            `# ${spec.name} — AutoTransformer Google Colab Pipeline\n\n`,
+            `Exported from **attention-rs AutoTransformer Studio** (\`${spec.modality}\` / \`${spec.task}\` / \`${spec.blocks.length}\` blocks).`,
+          ]),
+          cell("code", [
+            "#@title 1. Setup Rust & attention-rs\n",
+            "import os, shutil\n",
+            "if not shutil.which('cargo'):\n",
+            "    !curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y\n",
+            "os.environ['PATH'] = os.path.expanduser('~/.cargo/bin') + ':' + os.environ['PATH']\n",
+            "if not os.path.exists('attention-rs'):\n",
+            "    !git clone --depth 1 https://github.com/anas-rz/attention-rs.git\n",
+            "%cd attention-rs\n",
+            "!pip -q install safetensors numpy pillow\n",
+          ]),
+          cell("code", [
+            "#@title 2. Write your drag-and-drop ModelSpec (work/spec.json)\n",
+            "from pathlib import Path\n",
+            "Path('work').mkdir(exist_ok=True)\n",
+            `Path('work/spec.json').write_text(r'''${specJson}''')\n`,
+            "print('Saved work/spec.json')\n",
+          ]),
+          cell("code", [
+            `#@title 3. Prepare ATDS v1 dataset (${spec.modality})\n`,
+            ...dataScript.split("\n").map((l) => l + "\n"),
+          ]),
+          cell("code", [
+            "#@title 4. Train, Test, Fine-Tune & Save Weights (.safetensors)\n",
+            "EPOCHS = 10 #@param {type:'integer'}\n",
+            "USE_CUDA = False #@param {type:'boolean'}\n",
+            "feat = '--features cuda' if USE_CUDA else ''\n",
+            "dev = '--cuda' if USE_CUDA else ''\n",
+            "!cargo run --release {feat} --example auto_transformer -- train --spec work/spec.json --data work/data --epochs {EPOCHS} {dev} --out work/model.safetensors\n",
+            "!cargo run --release {feat} --example auto_transformer -- eval --checkpoint work/model.safetensors --data work/data --split test {dev}\n",
+            "!cargo run --release {feat} --example auto_transformer -- finetune --checkpoint work/model.safetensors --data work/data --freeze-blocks 1 --epochs 4 {dev} --out work/model_ft.safetensors\n",
+          ]),
+          cell("code", [
+            "#@title 5. Run Rust Inference & Download Weights\n",
+            "!cargo run --release --example auto_transformer -- infer --checkpoint work/model_ft.safetensors --data work/data --prompt 65,116,116,101 --steps 12\n",
+            "try:\n",
+            "    from google.colab import files\n",
+            "    files.download('work/model_ft.safetensors')\n",
+            "except ImportError:\n",
+            "    print('Saved at work/model_ft.safetensors')\n",
+          ]),
+        ],
       },
-      cells: [
-        cell("markdown", [
-          `# ${spec.name} — AutoTransformer Google Colab Pipeline\n`,
-          "\n",
-          `Generated directly from **attention-rs AutoTransformer Studio** (\`modality = ${spec.modality}\`, \`task = ${spec.task}\`, \`${spec.blocks.length}\` blocks).\n`,
-          "Runs end-to-end: **Rust setup → ATDS v1 data prep → Train → Test → Selective Fine-Tune → Save `.safetensors` → Deploy Inference**.",
-        ]),
-        cell("code", [
-          "#@title 1. Install Rust & clone attention-rs\n",
-          "import os, shutil\n",
-          "if not shutil.which('cargo'):\n",
-          "    !curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y\n",
-          "os.environ['PATH'] = os.path.expanduser('~/.cargo/bin') + ':' + os.environ['PATH']\n",
-          "if not os.path.exists('attention-rs'):\n",
-          "    !git clone --depth 1 https://github.com/anas-rz/attention-rs.git\n",
-          "%cd attention-rs\n",
-          "!pip -q install safetensors numpy pillow\n",
-        ]),
-        cell("code", [
-          "#@title 2. Write your exact drag-and-drop ModelSpec (work/spec.json)\n",
-          "from pathlib import Path\n",
-          "Path('work').mkdir(exist_ok=True)\n",
-          `SPEC = r'''${specJson}'''\n`,
-          "Path('work/spec.json').write_text(SPEC)\n",
-          "print('Wrote work/spec.json')\n",
-        ]),
-        cell("code", [
-          `#@title 3. Prepare standardized ATDS v1 dataset (${spec.modality})\n`,
-          ...dataScript.split("\n").map((l) => l + "\n"),
-        ]),
-        cell("code", [
-          "#@title 4. Train, Evaluate, Fine-Tune & Save Weights (.safetensors)\n",
-          "EPOCHS = 10 #@param {type:'integer'}\n",
-          "USE_CUDA = False #@param {type:'boolean'}\n",
-          "feat = '--features cuda' if USE_CUDA else ''\n",
-          "dev = '--cuda' if USE_CUDA else ''\n",
-          "!cargo run --release {feat} --example auto_transformer -- train --spec work/spec.json --data work/data --epochs {EPOCHS} {dev} --out work/model.safetensors\n",
-          "!cargo run --release {feat} --example auto_transformer -- eval --checkpoint work/model.safetensors --data work/data --split test {dev}\n",
-          "!cargo run --release {feat} --example auto_transformer -- finetune --checkpoint work/model.safetensors --data work/data --freeze-blocks 1 --epochs 4 {dev} --out work/model_ft.safetensors\n",
-        ]),
-        cell("code", [
-          "#@title 5. Run Rust Deployment Inference & Download Checkpoint\n",
-          "!cargo run --release --example auto_transformer -- infer --checkpoint work/model_ft.safetensors --data work/data --prompt 65,116,116,101 --steps 12\n",
-          "try:\n",
-          "    from google.colab import files\n",
-          "    files.download('work/model_ft.safetensors')\n",
-          "except ImportError:\n",
-          "    print('Checkpoint saved at work/model_ft.safetensors')\n",
-        ]),
-      ],
-    };
-    return JSON.stringify(nb, null, 2);
+      null,
+      2,
+    );
   }
 
   function downloadFile(filename, content, mime) {
@@ -702,7 +659,7 @@ save_file({"stream_a": stream_a[split:], "stream_b": stream_b[split:], "labels":
   function copyText(text, btn) {
     const orig = btn.textContent;
     const ok = () => {
-      btn.textContent = "✓ Copied!";
+      btn.textContent = "✓ Copied";
       setTimeout(() => (btn.textContent = orig), 1400);
     };
     if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -747,92 +704,53 @@ save_file({"stream_a": stream_a[split:], "stream_b": stream_b[split:], "labels":
   class AutoStudio {
     constructor(root) {
       this.root = root;
+      this.step = 1; // 1: Blueprint, 2: Blocks, 3: Launch
+      this.modality = "text";
+      this.activePreset = "amazon-ergo";
+      this.hw = "cpu"; // "cpu" | "t4" | "a100"
       this.spec = PRESETS[0].spec();
-      this.selectedBlock = 0;
-      this.exportTab = "colab"; // "colab" | "rust" | "data" | "json"
-      this.advisor = { modality: "text", goal: "long_ctx", hw: "colab_t4" };
-      this.advisorNote =
-        "Loaded Amazon Ergo 3:1 Hybrid SWA + Global NoPE preset: caps 75% of layers to a fixed sliding window while keeping 1M-token global recall.";
+      this.selectedBlock = null;
+      this.editStem = false;
+      this.exportTab = "rust"; // "rust" | "data" | "json"
       this.dragPayload = null;
       this.render();
     }
 
-    runAdvisor() {
-      const { modality, goal, hw } = this.advisor;
-      let presetId = "llama3";
-      let note = "";
-      if (modality === "image") {
-        presetId = "vit";
-        note = "AutoML selected ViT (Patchify + QK-Norm bidirectional MHA) for spatial image classification.";
-      } else if (modality === "audio") {
-        presetId = "audio-ast";
-        note = "AutoML selected Audio Spectrogram Transformer (Mel-Patchify + Linear/MHA hybrid) for long time-frequency frames.";
-      } else if (modality === "video") {
-        presetId = "video-timesformer";
-        note = "AutoML selected Video Transformer (Tubelet stem + QK-Norm attention) for spatio-temporal clips.";
-      } else if (modality === "multimodal") {
-        presetId = "mmdit";
-        note = "AutoML selected FLUX/SD3 MMDiT (Dual-Stream joint attention with per-stream QK-Norm) for heterogeneous multimodal inputs.";
-      } else {
-        if (goal === "long_ctx") {
-          presetId = hw === "colab_a100" ? "deepseek-mla" : "amazon-ergo";
-          note =
-            presetId === "deepseek-mla"
-              ? "AutoML selected DeepSeek-V3 MLA + MoE: ~57× smaller KV cache with zero-decompression MlaCache on A100."
-              : "AutoML selected Amazon Ergo 3:1 Hybrid SWA + Global NoPE: cuts 75% of KV memory for T4 / edge GPUs while keeping 1M-token recall.";
-        } else if (goal === "low_ram") {
-          presetId = "qwen3-next";
-          note = "AutoML selected Qwen3-Next 3:1 Gated DeltaNet + Full GQA: constant O(d²) recurrent state on 75% of layers for tiny RAM & fast CPU/edge decode.";
-        } else if (goal === "retrieval") {
-          presetId = "diff-transformer";
-          note = "AutoML selected Microsoft Diff Transformer: dual-softmax subtraction cancels common-mode attention noise for cleaner needle-in-a-haystack recall.";
-        } else {
-          presetId = "llama3";
-          note = "AutoML selected Llama 3.1 Contiguous GQA + RoPE + SwiGLU: balanced quality, FlashAttention-2/Metal SDPA compatibility, and simple KV caching.";
-        }
-      }
-      const p = PRESETS.find((x) => x.id === presetId) || PRESETS[0];
+    selectPreset(id) {
+      const p = PRESETS.find((x) => x.id === id) || PRESETS[0];
+      this.activePreset = p.id;
+      this.modality = p.modality;
       this.spec = p.spec();
-      // Scale default model width cleanly based on hardware budget
-      if (hw === "colab_a100") {
-        this.spec.dim = 256;
-        this.spec.blocks.forEach((b) => {
-          b.heads = 8;
-          b.kv_heads = b.kv_heads ? Math.min(2, b.heads) : 8;
-          b.dim_head = b.attn === "diff_attn" ? 16 : 32;
-          if (b.attn === "mla") {
-            b.latent_q = 128;
-            b.latent_kv = 64;
-          }
-        });
-      } else if (hw === "colab_t4") {
-        this.spec.dim = 128;
-        this.spec.blocks.forEach((b) => {
-          b.heads = 4;
-          b.kv_heads = b.kv_heads ? Math.min(2, b.heads) : 4;
-          b.dim_head = b.attn === "diff_attn" ? 16 : 32;
-          if (b.attn === "mla") {
-            b.latent_q = 64;
-            b.latent_kv = 32;
-          }
-        });
-      }
-      this.selectedBlock = 0;
-      this.advisorNote = note + ` (Sized to d=${this.spec.dim} for ${hw.replace("_", " ").toUpperCase()}; tune any block below!)`;
+      this.applyHardwareSizing();
+      this.selectedBlock = null;
       this.render();
+    }
+
+    applyHardwareSizing() {
+      const targetDim = this.hw === "a100" ? 256 : this.hw === "t4" ? 128 : 64;
+      const heads = this.hw === "a100" ? 8 : 4;
+      this.spec.dim = targetDim;
+      this.spec.blocks.forEach((b) => {
+        b.heads = heads;
+        if (b.kv_heads) b.kv_heads = Math.min(b.kv_heads, heads);
+        b.dim_head = b.attn === "diff_attn" ? Math.max(8, Math.floor(targetDim / (heads * 2))) : Math.floor(targetDim / heads);
+        if (b.attn === "mla") {
+          b.latent_q = Math.floor(targetDim / 2);
+          b.latent_kv = Math.max(24, Math.floor(targetDim / 3));
+        }
+      });
     }
 
     addBlock(kind, insertIdx) {
       const d = this.spec.dim || 64;
       const heads = Math.max(2, Math.min(8, Math.floor(d / 16)));
       const dh = kind === "diff_attn" ? Math.max(8, Math.floor(d / (heads * 2))) : Math.max(8, Math.floor(d / heads));
-      const causal = this.spec.task === "causal_lm";
       const blk = mkBlock({
         attn: kind,
         heads,
         kv_heads: kind === "mha" || kind === "diff_attn" ? Math.max(1, Math.floor(heads / 2)) : heads,
         dim_head: dh,
-        causal,
+        causal: this.spec.task === "causal_lm",
         qk_norm: kind === "mmdit" || kind === "local_swa",
         latent_q: Math.floor(d / 2),
         latent_kv: Math.max(16, Math.floor(d / 3)),
@@ -859,100 +777,135 @@ save_file({"stream_a": stream_a[split:], "stream_b": stream_b[split:], "labels":
       this.root.innerHTML = "";
       this.root.classList.add("as");
 
-      const { total, active } = estimateParams(this.spec);
-      const trainBytes = total * 16; // F32 weights + grads + AdamW m/v
-      const kv128k = estimateKv128k(this.spec);
+      const totalParams = estimateParams(this.spec);
 
-      // 1. AutoML Advisor bar
-      const modSel = h(
-        "select",
-        {
-          class: "as-select",
-          onchange: (e) => (this.advisor.modality = e.target.value),
-        },
-        [
-          ["text", "Modality: Text"],
-          ["image", "Modality: Image"],
-          ["audio", "Modality: Audio"],
-          ["video", "Modality: Video"],
-          ["multimodal", "Modality: Multimodal"],
-        ].map(([v, l]) => h("option", { value: v, selected: this.advisor.modality === v }, l)),
-      );
-      const goalSel = h(
-        "select",
-        {
-          class: "as-select",
-          onchange: (e) => (this.advisor.goal = e.target.value),
-        },
-        [
-          ["long_ctx", "Goal: Long Context (128K–1M)"],
-          ["balanced", "Goal: Balanced General LM"],
-          ["low_ram", "Goal: Constant-RAM / Edge CPU"],
-          ["retrieval", "Goal: Noise-Free Retrieval"],
-        ].map(([v, l]) => h("option", { value: v, selected: this.advisor.goal === v }, l)),
-      );
-      const hwSel = h(
-        "select",
-        {
-          class: "as-select",
-          onchange: (e) => (this.advisor.hw = e.target.value),
-        },
-        [
-          ["cpu_edge", "Target: Fast CPU / Smoke Test"],
-          ["colab_t4", "Target: Free Google Colab T4 (16GB)"],
-          ["colab_a100", "Target: Google Colab A100 (40GB)"],
-        ].map(([v, l]) => h("option", { value: v, selected: this.advisor.hw === v }, l)),
-      );
-
-      const advisorBox = h(
-        "div",
-        { class: "as-advisor" },
-        h(
-          "div",
-          { class: "as-advisor-row" },
-          h("span", { class: "as-advisor-title" }, "🤖 AutoML Attention Advisor"),
-          modSel,
-          goalSel,
-          hwSel,
-          h("button", { type: "button", class: "as-btn as-btn--primary", onclick: () => this.runAdvisor() }, "✨ Auto-Design Architecture"),
-        ),
-        h("p", { class: "as-advisor-note" }, this.advisorNote),
-      );
-
-      // 2. Live telemetry strip
-      const telemetry = h(
-        "div",
-        { class: "as-telemetry" },
-        h("div", { class: "as-metric" }, h("strong", {}, fmtNum(total)), h("span", {}, active < total ? `Total params (${fmtNum(active)} active MoE)` : "Total trainable parameters")),
-        h("div", { class: "as-metric" }, h("strong", {}, `${this.spec.blocks.length} blocks`), h("span", {}, `${this.spec.modality.toUpperCase()} · ${this.spec.task}`)),
-        h("div", { class: "as-metric" }, h("strong", {}, fmtBytes(trainBytes)), h("span", {}, "Est. F32 AdamW train memory")),
-        h("div", { class: "as-metric" }, h("strong", {}, kv128k != null ? fmtBytes(kv128k) : "Bidirectional"), h("span", {}, kv128k != null ? "BF16 KV cache @ 128K" : "Non-autoregressive encoder")),
-      );
-
-      // 3. Left Palette (Presets + Draggable blocks)
-      const presetBtns = PRESETS.map((p) =>
+      const stepBtn = (num, label) =>
         h(
           "button",
           {
             type: "button",
-            class: "as-preset-btn",
+            class: "as-step-btn" + (this.step === num ? " is-active" : ""),
             onclick: () => {
-              this.spec = p.spec();
-              this.selectedBlock = 0;
-              this.advisorNote = `Loaded built-in preset: ${p.label} (${p.sub}). Drag blocks to customize or download your Colab notebook below.`;
+              this.step = num;
               this.render();
             },
           },
-          h("strong", {}, p.label),
-          h("small", {}, p.sub),
+          h("span", { class: "as-step-dot" }, num),
+          label,
+        );
+
+      const topbar = h(
+        "div",
+        { class: "as-topbar" },
+        h(
+          "div",
+          { class: "as-stepper", role: "tablist" },
+          stepBtn(1, "Choose Blueprint"),
+          h("span", { class: "as-step-sep" }, "→"),
+          stepBtn(2, "Design Blocks"),
+          h("span", { class: "as-step-sep" }, "→"),
+          stepBtn(3, "Launch & Export"),
+        ),
+        h(
+          "div",
+          { class: "as-summary-pill" },
+          h("strong", {}, this.spec.name),
+          "·",
+          `${fmtNum(totalParams)} params`,
+          "·",
+          `${this.spec.blocks.length} blocks`,
         ),
       );
 
-      const dragItems = PALETTE_BLOCKS.map((pb) =>
+      const stage = h("div", { class: "as-stage" });
+      if (this.step === 1) stage.append(this.renderStep1());
+      else if (this.step === 2) stage.append(this.renderStep2());
+      else stage.append(this.renderStep3());
+
+      this.root.append(h("div", { class: "as-shell" }, topbar, stage));
+    }
+
+    renderStep1() {
+      const modCards = MODALITIES.map((m) =>
+        h(
+          "button",
+          {
+            type: "button",
+            class: "as-mod-card" + (this.modality === m.id ? " is-active" : ""),
+            onclick: () => {
+              this.modality = m.id;
+              const first = PRESETS.find((p) => p.modality === m.id);
+              if (first) this.selectPreset(first.id);
+              else this.render();
+            },
+          },
+          h("span", { class: "as-mod-icon" }, m.icon),
+          h("strong", {}, m.label),
+          h("small", {}, m.sub),
+        ),
+      );
+
+      const matching = PRESETS.filter((p) => p.modality === this.modality);
+      const presetCards = matching.map((p) =>
+        h(
+          "button",
+          {
+            type: "button",
+            class: "as-preset-card" + (this.activePreset === p.id ? " is-active" : ""),
+            onclick: () => this.selectPreset(p.id),
+          },
+          h("div", { class: "as-preset-top" }, h("strong", {}, p.label), h("span", { class: "as-badge as-badge--accent" }, p.badge)),
+          h("p", {}, p.desc),
+        ),
+      );
+
+      const hwPills = [
+        ["cpu", "Fast CPU / Quick Demo (d=64)"],
+        ["t4", "Free Google Colab T4 (d=128)"],
+        ["a100", "Colab A100 GPU (d=256)"],
+      ].map(([k, label]) =>
+        h(
+          "button",
+          {
+            type: "button",
+            class: "as-pill-btn" + (this.hw === k ? " is-active" : ""),
+            onclick: () => {
+              this.hw = k;
+              this.applyHardwareSizing();
+              this.render();
+            },
+          },
+          label,
+        ),
+      );
+
+      return h(
+        "div",
+        {},
+        h("div", { class: "as-section-kicker" }, "1. Pick your modality"),
+        h("div", { class: "as-mod-grid" }, modCards),
+        h("div", { class: "as-section-kicker" }, "2. Choose a proven attention blueprint"),
+        h("div", { class: "as-preset-grid" }, presetCards),
+        h(
+          "div",
+          { class: "as-hw-row" },
+          h("div", { class: "as-hw-pills" }, h("span", { class: "as-section-kicker", style: "margin:0 0.4rem 0 0" }, "Hardware:"), hwPills),
+          h(
+            "div",
+            { style: "display:flex;gap:0.55rem;flex-wrap:wrap" },
+            h("button", { type: "button", class: "as-btn", onclick: () => { this.step = 3; this.render(); } }, "🚀 Skip to Colab →"),
+            h("button", { type: "button", class: "as-btn as-btn--primary", onclick: () => { this.step = 2; this.render(); } }, "Customize Blocks →"),
+          ),
+        ),
+      );
+    }
+
+    renderStep2() {
+      const trayTiles = PALETTE_BLOCKS.map((pb) =>
         h(
           "div",
           {
-            class: "as-drag-item",
+            class: "as-drag-tile",
             "data-kind": pb.kind,
             draggable: true,
             ondragstart: (e) => {
@@ -961,239 +914,67 @@ save_file({"stream_a": stream_a[split:], "stream_b": stream_b[split:], "labels":
               e.dataTransfer.setData("text/plain", pb.kind);
             },
           },
-          h("div", { class: "as-drag-meta" }, h("strong", {}, pb.title), h("small", {}, pb.sub)),
+          h("div", {}, h("strong", {}, pb.title), h("small", {}, pb.sub)),
+          h("button", { type: "button", class: "as-btn as-btn--sm", title: "Add block", onclick: () => this.addBlock(pb.kind) }, "+"),
+        ),
+      );
+
+      const tray = h(
+        "aside",
+        { class: "as-tray" },
+        h("div", { class: "as-section-kicker" }, "Drag blocks onto canvas"),
+        h("div", { class: "as-tray-list" }, trayTiles),
+      );
+
+      // Compact collapsible Input Stem bar
+      const stemSummary = `${this.spec.modality.toUpperCase()} · d=${this.spec.dim} · ${this.spec.task === "causal_lm" ? "vocab " + (this.spec.vocab_size || 256) : (this.spec.num_classes || 4) + " classes"}`;
+      const stemBar = h(
+        "div",
+        { class: "as-bar-node" },
+        h(
+          "div",
+          { class: "as-bar-head" },
+          h("div", { class: "as-bar-title" }, "Input Stem", h("span", { class: "as-badge" }, stemSummary)),
           h(
             "button",
             {
               type: "button",
-              class: "as-btn",
-              title: "Add block to stack",
-              onclick: () => this.addBlock(pb.kind),
+              class: "as-btn as-btn--sm as-btn--ghost",
+              onclick: () => {
+                this.editStem = !this.editStem;
+                this.render();
+              },
             },
-            "+",
+            this.editStem ? "Done ▴" : "Edit stem ▾",
           ),
         ),
+        this.editStem
+          ? h(
+              "div",
+              { class: "as-editor" },
+              h(
+                "div",
+                { class: "as-form-grid" },
+                h("label", { class: "as-field" }, "Model Name", h("input", { class: "as-input", value: this.spec.name, onchange: (e) => { this.spec.name = e.target.value.replace(/[^a-zA-Z0-9_-]/g, "-") || "auto-model"; this.render(); } })),
+                h(
+                  "label",
+                  { class: "as-field" },
+                  "Hidden Dim (d)",
+                  h(
+                    "select",
+                    { class: "as-select", onchange: (e) => { this.spec.dim = parseInt(e.target.value, 10); this.render(); } },
+                    [32, 64, 128, 256, 512].map((d) => h("option", { value: d, selected: this.spec.dim === d }, d)),
+                  ),
+                ),
+                this.spec.task === "causal_lm"
+                  ? h("label", { class: "as-field" }, "Vocab Size", h("input", { type: "number", class: "as-input", min: 16, value: this.spec.vocab_size || 256, onchange: (e) => { this.spec.vocab_size = Math.max(16, parseInt(e.target.value, 10) || 256); this.render(); } }))
+                  : h("label", { class: "as-field" }, "Num Classes", h("input", { type: "number", class: "as-input", min: 2, value: this.spec.num_classes || 4, onchange: (e) => { this.spec.num_classes = Math.max(2, parseInt(e.target.value, 10) || 4); this.render(); } })),
+              ),
+            )
+          : null,
       );
 
-      const palette = h(
-        "aside",
-        { class: "as-palette" },
-        h("div", { class: "as-sec-title" }, "1-Click Common Architectures"),
-        h("div", { class: "as-preset-list" }, presetBtns),
-        h("div", { class: "as-sec-title" }, "Drag Attention Blocks → Canvas"),
-        h("div", { class: "as-drag-list" }, dragItems),
-      );
-
-      // 4. Center Canvas (Stem → Draggable Block Stack → Output Head)
-      const stemFields = [
-        h(
-          "label",
-          { class: "as-field" },
-          "Model Name",
-          h("input", {
-            class: "as-input",
-            value: this.spec.name,
-            oninput: (e) => {
-              this.spec.name = e.target.value.replace(/[^a-zA-Z0-9_-]/g, "-") || "auto-model";
-              this.refreshExport();
-            },
-          }),
-        ),
-        h(
-          "label",
-          { class: "as-field" },
-          "Modality",
-          h(
-            "select",
-            {
-              class: "as-select",
-              onchange: (e) => {
-                this.spec.modality = e.target.value;
-                this.spec.task = this.spec.modality === "text" ? "causal_lm" : "classification";
-                this.render();
-              },
-            },
-            ["text", "image", "audio", "video", "multimodal"].map((m) =>
-              h("option", { value: m, selected: this.spec.modality === m }, m),
-            ),
-          ),
-        ),
-        h(
-          "label",
-          { class: "as-field" },
-          "Task Head",
-          h(
-            "select",
-            {
-              class: "as-select",
-              onchange: (e) => {
-                this.spec.task = e.target.value;
-                this.render();
-              },
-            },
-            [
-              ["causal_lm", "Causal LM"],
-              ["classification", "Classification"],
-              ["regression", "Regression"],
-            ].map(([t, l]) => h("option", { value: t, selected: this.spec.task === t }, l)),
-          ),
-        ),
-        h(
-          "label",
-          { class: "as-field" },
-          "Hidden Dim (d)",
-          h(
-            "select",
-            {
-              class: "as-select",
-              onchange: (e) => {
-                this.spec.dim = parseInt(e.target.value, 10);
-                this.render();
-              },
-            },
-            [32, 64, 128, 256, 512, 1024].map((d) => h("option", { value: d, selected: this.spec.dim === d }, d)),
-          ),
-        ),
-      ];
-
-      if (this.spec.modality === "text") {
-        stemFields.push(
-          h(
-            "label",
-            { class: "as-field" },
-            "Vocab Size",
-            h("input", {
-              type: "number",
-              class: "as-input",
-              min: 16,
-              value: this.spec.vocab_size || 256,
-              onchange: (e) => {
-                this.spec.vocab_size = Math.max(16, parseInt(e.target.value, 10) || 256);
-                this.render();
-              },
-            }),
-          ),
-        );
-      } else if (this.spec.modality === "image" || this.spec.modality === "video") {
-        stemFields.push(
-          h(
-            "label",
-            { class: "as-field" },
-            "Patch Size",
-            h("input", {
-              type: "number",
-              class: "as-input",
-              min: 1,
-              value: this.spec.patch_size || 4,
-              onchange: (e) => {
-                this.spec.patch_size = Math.max(1, parseInt(e.target.value, 10) || 4);
-                this.render();
-              },
-            }),
-          ),
-          h(
-            "label",
-            { class: "as-field" },
-            "Num Classes",
-            h("input", {
-              type: "number",
-              class: "as-input",
-              min: 2,
-              value: this.spec.num_classes || 4,
-              onchange: (e) => {
-                this.spec.num_classes = Math.max(2, parseInt(e.target.value, 10) || 4);
-                this.render();
-              },
-            }),
-          ),
-        );
-      } else if (this.spec.modality === "audio") {
-        stemFields.push(
-          h(
-            "label",
-            { class: "as-field" },
-            "Mel Bins",
-            h("input", {
-              type: "number",
-              class: "as-input",
-              min: 8,
-              value: this.spec.n_mels || 32,
-              onchange: (e) => {
-                this.spec.n_mels = Math.max(8, parseInt(e.target.value, 10) || 32);
-                this.render();
-              },
-            }),
-          ),
-          h(
-            "label",
-            { class: "as-field" },
-            "Num Classes",
-            h("input", {
-              type: "number",
-              class: "as-input",
-              min: 2,
-              value: this.spec.num_classes || 4,
-              onchange: (e) => {
-                this.spec.num_classes = Math.max(2, parseInt(e.target.value, 10) || 4);
-                this.render();
-              },
-            }),
-          ),
-        );
-      } else {
-        stemFields.push(
-          h(
-            "label",
-            { class: "as-field" },
-            "Stream A / B Dim",
-            h("input", {
-              type: "number",
-              class: "as-input",
-              min: 8,
-              value: this.spec.stream_a_dim || 48,
-              onchange: (e) => {
-                this.spec.stream_a_dim = Math.max(8, parseInt(e.target.value, 10) || 48);
-                this.render();
-              },
-            }),
-          ),
-          h(
-            "label",
-            { class: "as-field" },
-            "Num Classes",
-            h("input", {
-              type: "number",
-              class: "as-input",
-              min: 2,
-              value: this.spec.num_classes || 4,
-              onchange: (e) => {
-                this.spec.num_classes = Math.max(2, parseInt(e.target.value, 10) || 4);
-                this.render();
-              },
-            }),
-          ),
-        );
-      }
-
-      const stemNode = h(
-        "div",
-        { class: "as-node as-node--stem" },
-        h(
-          "div",
-          { class: "as-node-head" },
-          h("span", { class: "as-node-title" }, "1. Modality Input Stem (ATDS v1)"),
-          h("span", { class: "as-node-badge" }, {
-            text: "input_ids: (B, seq) U32",
-            image: "pixels: (B, C, H, W) F32",
-            audio: "spectrograms: (B, mels, frames) F32",
-            video: "frames: (B, T, C, H, W) F32",
-            multimodal: "stream_a + stream_b F32",
-          }[this.spec.modality]),
-        ),
-        h("div", { class: "as-form-grid" }, stemFields),
-      );
-
-      // Draggable block stack dropzone
+      // Draggable Block Stack
       const dropzone = h("div", {
         class: "as-dropzone",
         ondragover: (e) => {
@@ -1204,28 +985,22 @@ save_file({"stream_a": stream_a[split:], "stream_b": stream_b[split:], "labels":
         ondrop: (e) => {
           e.preventDefault();
           dropzone.classList.remove("is-over");
-          if (this.dragPayload && this.dragPayload.source === "palette") {
-            this.addBlock(this.dragPayload.kind);
-          }
+          if (this.dragPayload && this.dragPayload.source === "palette") this.addBlock(this.dragPayload.kind);
           this.dragPayload = null;
         },
       });
 
       this.spec.blocks.forEach((blk, idx) => {
         const isSel = this.selectedBlock === idx;
-        const labelObj = PALETTE_BLOCKS.find((p) => p.kind === blk.attn) || { title: blk.attn };
-        const summary = [
+        const meta = PALETTE_BLOCKS.find((p) => p.kind === blk.attn) || { title: blk.attn };
+        const pills = [
           `${blk.heads}Q` + (blk.kv_heads && blk.kv_heads !== blk.heads ? `/${blk.kv_heads}KV` : ""),
-          `d_h=${blk.dim_head}`,
-          blk.causal ? "causal" : "bidir",
-          blk.rotary ? `RoPE` : "NoPE",
-          blk.qk_norm ? "QK-Norm" : null,
+          blk.rotary ? "RoPE" : "NoPE",
           blk.attn === "local_swa" ? `W=${blk.window_size || 8}` : null,
           blk.attn === "mla" ? `c_kv=${blk.latent_kv}` : null,
-          `FFN:${blk.ffn}`,
-        ]
-          .filter(Boolean)
-          .join(" · ");
+          blk.qk_norm ? "QK-Norm" : null,
+          blk.ffn.toUpperCase(),
+        ].filter(Boolean);
 
         const blockEl = h(
           "div",
@@ -1243,119 +1018,77 @@ save_file({"stream_a": stream_a[split:], "stream_b": stream_b[split:], "labels":
               e.stopPropagation();
               dropzone.classList.remove("is-over");
               if (!this.dragPayload) return;
-              if (this.dragPayload.source === "palette") {
-                this.addBlock(this.dragPayload.kind, idx);
-              } else if (this.dragPayload.source === "canvas") {
-                this.moveBlock(this.dragPayload.idx, idx);
-              }
+              if (this.dragPayload.source === "palette") this.addBlock(this.dragPayload.kind, idx);
+              else if (this.dragPayload.source === "canvas") this.moveBlock(this.dragPayload.idx, idx);
               this.dragPayload = null;
             },
             onclick: () => {
-              if (this.selectedBlock !== idx) {
-                this.selectedBlock = idx;
-                this.render();
-              }
+              this.selectedBlock = isSel ? null : idx;
+              this.render();
             },
           },
           h(
             "div",
-            { class: "as-block-top" },
-            h("strong", {}, `Block ${idx + 1}: ${labelObj.title}`),
+            { class: "as-block-row" },
+            h(
+              "div",
+              { class: "as-block-left" },
+              h("span", { class: "as-grip", title: "Drag to reorder" }, "⋮⋮"),
+              h("strong", {}, `Layer ${idx + 1} · ${meta.title}`),
+              h("div", { class: "as-block-pills" }, pills.map((p) => h("span", { class: "as-badge" }, p))),
+            ),
             h(
               "div",
               { class: "as-block-ctrls" },
-              h("button", { type: "button", class: "as-btn", title: "Move up", onclick: (e) => { e.stopPropagation(); this.moveBlock(idx, idx - 1); } }, "↑"),
-              h("button", { type: "button", class: "as-btn", title: "Move down", onclick: (e) => { e.stopPropagation(); this.moveBlock(idx, idx + 1); } }, "↓"),
-              h("button", { type: "button", class: "as-btn", title: "Duplicate block", onclick: (e) => { e.stopPropagation(); this.spec.blocks.splice(idx + 1, 0, JSON.parse(JSON.stringify(blk))); this.selectedBlock = idx + 1; this.render(); } }, "⧉"),
+              h("button", { type: "button", class: "as-btn as-btn--sm as-btn--ghost", title: "Move up", onclick: (e) => { e.stopPropagation(); this.moveBlock(idx, idx - 1); } }, "↑"),
+              h("button", { type: "button", class: "as-btn as-btn--sm as-btn--ghost", title: "Move down", onclick: (e) => { e.stopPropagation(); this.moveBlock(idx, idx + 1); } }, "↓"),
+              h("button", { type: "button", class: "as-btn as-btn--sm as-btn--ghost", title: "Duplicate", onclick: (e) => { e.stopPropagation(); this.spec.blocks.splice(idx + 1, 0, JSON.parse(JSON.stringify(blk))); this.selectedBlock = idx + 1; this.render(); } }, "⧉"),
               this.spec.blocks.length > 1
-                ? h("button", { type: "button", class: "as-btn", title: "Remove block", onclick: (e) => { e.stopPropagation(); this.spec.blocks.splice(idx, 1); this.selectedBlock = Math.max(0, idx - 1); this.render(); } }, "×")
+                ? h("button", { type: "button", class: "as-btn as-btn--sm as-btn--ghost", title: "Delete", onclick: (e) => { e.stopPropagation(); this.spec.blocks.splice(idx, 1); this.selectedBlock = null; this.render(); } }, "×")
                 : null,
             ),
           ),
-          h("div", { class: "as-block-summary" }, summary),
-          isSel ? this.renderBlockEditor(blk) : null,
+          isSel ? this.renderFocusedEditor(blk) : null,
         );
         dropzone.append(blockEl);
       });
 
-      const headNode = h(
+      const headBar = h(
         "div",
-        { class: "as-node as-node--head" },
+        { class: "as-bar-node" },
         h(
           "div",
-          { class: "as-node-head" },
-          h("span", { class: "as-node-title" }, "3. Final Norm & Task Head"),
-          h("span", { class: "as-node-badge" }, this.spec.task === "causal_lm" ? `logits: (B, seq, ${this.spec.vocab_size || 256})` : `logits: (B, ${this.spec.num_classes || 4})`),
-        ),
-        h(
-          "div",
-          { class: "as-form-grid" },
-          h(
-            "label",
-            { class: "as-field" },
-            "Final Norm",
-            h(
-              "select",
-              {
-                class: "as-select",
-                onchange: (e) => {
-                  this.spec.final_norm = e.target.value;
-                  this.refreshExport();
-                },
-              },
-              [
-                ["rms_norm", "RMSNorm"],
-                ["layer_norm", "LayerNorm"],
-              ].map(([v, l]) => h("option", { value: v, selected: this.spec.final_norm === v }, l)),
-            ),
-          ),
-          h(
-            "label",
-            { class: "as-field" },
-            "Max Seq Len",
-            h("input", {
-              type: "number",
-              class: "as-input",
-              min: 16,
-              value: this.spec.max_seq_len || 512,
-              onchange: (e) => {
-                this.spec.max_seq_len = Math.max(16, parseInt(e.target.value, 10) || 512);
-                this.refreshExport();
-              },
-            }),
-          ),
+          { class: "as-bar-head" },
+          h("div", { class: "as-bar-title" }, "Output Head", h("span", { class: "as-badge" }, `${this.spec.final_norm === "rms_norm" ? "RMSNorm" : "LayerNorm"} → ${this.spec.task === "causal_lm" ? "LM Logits (" + (this.spec.vocab_size || 256) + ")" : "Classes (" + (this.spec.num_classes || 4) + ")"}`)),
         ),
       );
 
-      const canvas = h(
-        "div",
-        { class: "as-canvas" },
-        stemNode,
-        h("div", { class: "as-arrow" }, "↓  Drop attention blocks below (drag cards to reorder)"),
-        dropzone,
-        h("div", { class: "as-arrow" }, "↓"),
-        headNode,
-      );
+      const canvas = h("div", { class: "as-canvas" }, stemBar, dropzone, headBar);
 
-      // 5. Export & Code Generation Panel
-      this.exportPre = h("pre", { class: "as-code" });
-      this.exportHost = this.buildExportPanel();
-
-      this.root.append(advisorBox, telemetry, h("div", { class: "as-workspace" }, palette, canvas), this.exportHost);
-      this.refreshExport();
-    }
-
-    renderBlockEditor(blk) {
       return h(
         "div",
-        { class: "as-block-editor", onclick: (e) => e.stopPropagation() },
+        {},
+        h("div", { class: "as-builder" }, tray, canvas),
+        h(
+          "div",
+          { class: "as-footer-actions" },
+          h("button", { type: "button", class: "as-btn as-btn--ghost", onclick: () => { this.step = 1; this.render(); } }, "← Back to Blueprints"),
+          h("button", { type: "button", class: "as-btn as-btn--primary", onclick: () => { this.step = 3; this.render(); } }, "Continue to Launch & Colab →"),
+        ),
+      );
+    }
+
+    renderFocusedEditor(blk) {
+      return h(
+        "div",
+        { class: "as-editor", onclick: (e) => e.stopPropagation() },
         h(
           "div",
           { class: "as-form-grid" },
           h(
             "label",
             { class: "as-field" },
-            "Attention Mechanism",
+            "Attention",
             h(
               "select",
               {
@@ -1372,263 +1105,139 @@ save_file({"stream_a": stream_a[split:], "stream_b": stream_b[split:], "labels":
           h(
             "label",
             { class: "as-field" },
-            "Q Heads",
-            h("input", {
-              type: "number",
-              class: "as-input",
-              min: 1,
-              value: blk.heads,
-              onchange: (e) => {
-                blk.heads = Math.max(1, parseInt(e.target.value, 10) || 4);
-                this.render();
-              },
-            }),
-          ),
-          h(
-            "label",
-            { class: "as-field" },
-            "KV Heads (GQA/MQA)",
-            h("input", {
-              type: "number",
-              class: "as-input",
-              min: 1,
-              value: blk.kv_heads || blk.heads,
-              onchange: (e) => {
-                blk.kv_heads = Math.max(1, parseInt(e.target.value, 10) || 1);
-                this.render();
-              },
-            }),
-          ),
-          h(
-            "label",
-            { class: "as-field" },
-            "Head Dim",
-            h("input", {
-              type: "number",
-              class: "as-input",
-              min: 4,
-              value: blk.dim_head,
-              onchange: (e) => {
-                blk.dim_head = Math.max(4, parseInt(e.target.value, 10) || 16);
-                this.render();
-              },
-            }),
-          ),
-          h(
-            "label",
-            { class: "as-field" },
-            "FFN / MLP",
+            "FFN",
             h(
               "select",
-              {
-                class: "as-select",
-                onchange: (e) => {
-                  blk.ffn = e.target.value;
-                  this.render();
-                },
-              },
+              { class: "as-select", onchange: (e) => { blk.ffn = e.target.value; this.render(); } },
               [
-                ["swiglu", "SwiGLU (Llama/Qwen)"],
-                ["geglu", "GeGLU (Gemma)"],
-                ["squared_relu", "Squared ReLU (Ergo)"],
-                ["gelu", "Standard GELU"],
-                ["moe", "Sparse MoE + Shared"],
+                ["swiglu", "SwiGLU"],
+                ["geglu", "GeGLU"],
+                ["squared_relu", "Squared ReLU"],
+                ["gelu", "GELU MLP"],
+                ["moe", "Sparse MoE"],
               ].map(([v, l]) => h("option", { value: v, selected: blk.ffn === v }, l)),
             ),
           ),
-          h(
-            "label",
-            { class: "as-field" },
-            "Pre-Norm",
-            h(
-              "select",
-              {
-                class: "as-select",
-                onchange: (e) => {
-                  blk.norm = e.target.value;
-                  this.render();
-                },
-              },
-              [
-                ["rms_norm", "RMSNorm"],
-                ["layer_norm", "LayerNorm"],
-              ].map(([v, l]) => h("option", { value: v, selected: blk.norm === v }, l)),
-            ),
-          ),
-          blk.attn === "local_swa"
-            ? h(
-                "label",
-                { class: "as-field" },
-                "Window Size W",
-                h("input", {
-                  type: "number",
-                  class: "as-input",
-                  min: 2,
-                  value: blk.window_size || 8,
-                  onchange: (e) => {
-                    blk.window_size = Math.max(2, parseInt(e.target.value, 10) || 8);
-                    this.render();
-                  },
-                }),
-              )
-            : null,
-          blk.attn === "mla"
-            ? h(
-                "label",
-                { class: "as-field" },
-                "Latent KV Dim",
-                h("input", {
-                  type: "number",
-                  class: "as-input",
-                  min: 8,
-                  value: blk.latent_kv || 24,
-                  onchange: (e) => {
-                    blk.latent_kv = Math.max(8, parseInt(e.target.value, 10) || 24);
-                    this.render();
-                  },
-                }),
-              )
-            : null,
-          h(
-            "label",
-            { class: "as-field-inline" },
-            h("input", {
-              type: "checkbox",
-              checked: blk.causal,
-              onchange: (e) => {
-                blk.causal = e.target.checked;
-                this.render();
-              },
-            }),
-            "Causal",
-          ),
-          h(
-            "label",
-            { class: "as-field-inline" },
-            h("input", {
-              type: "checkbox",
-              checked: blk.rotary,
-              onchange: (e) => {
-                blk.rotary = e.target.checked;
-                this.render();
-              },
-            }),
-            "RoPE (uncheck = NoPE)",
-          ),
-          h(
-            "label",
-            { class: "as-field-inline" },
-            h("input", {
-              type: "checkbox",
-              checked: blk.qk_norm,
-              onchange: (e) => {
-                blk.qk_norm = e.target.checked;
-                this.render();
-              },
-            }),
-            "QK-Norm",
-          ),
+          h("label", { class: "as-field" }, "Q Heads", h("input", { type: "number", class: "as-input", min: 1, value: blk.heads, onchange: (e) => { blk.heads = Math.max(1, parseInt(e.target.value, 10) || 4); this.render(); } })),
+          h("label", { class: "as-field" }, "KV Heads", h("input", { type: "number", class: "as-input", min: 1, value: blk.kv_heads || blk.heads, onchange: (e) => { blk.kv_heads = Math.max(1, parseInt(e.target.value, 10) || 1); this.render(); } })),
         ),
-      );
-    }
-
-    buildExportPanel() {
-      const tabs = [
-        ["colab", "🚀 Google Colab (.ipynb)"],
-        ["rust", "🦀 Rust Train & Deploy"],
-        ["data", "📦 Data Prep (ATDS v1)"],
-        ["json", "📄 spec.json"],
-      ].map(([k, label]) =>
-        h(
-          "button",
-          {
-            type: "button",
-            class: "as-tab",
-            "aria-selected": String(this.exportTab === k),
-            onclick: () => {
-              this.exportTab = k;
-              this.render();
-            },
-          },
-          label,
-        ),
-      );
-
-      const copyBtn = h(
-        "button",
-        {
-          type: "button",
-          class: "as-btn",
-          onclick: () => copyText(this.activeCode(), copyBtn),
-        },
-        "📋 Copy",
-      );
-
-      const dlColabBtn = h(
-        "button",
-        {
-          type: "button",
-          class: "as-btn as-btn--colab",
-          onclick: () => downloadFile(`${this.spec.name}_colab.ipynb`, generateColabNotebook(this.spec), "application/x-ipynb+json"),
-        },
-        "⬇️ Download Colab .ipynb",
-      );
-
-      const dlSpecBtn = h(
-        "button",
-        {
-          type: "button",
-          class: "as-btn",
-          onclick: () => downloadFile(`${this.spec.name}.spec.json`, serializeSpec(this.spec), "application/json"),
-        },
-        "⬇️ spec.json",
-      );
-
-      const openColabLink = h(
-        "a",
-        {
-          class: "as-btn as-btn--primary",
-          href: COLAB_TEMPLATE_URL,
-          target: "_blank",
-          rel: "noopener",
-        },
-        "▶ Open in Google Colab ↗",
-      );
-
-      return h(
-        "section",
-        { class: "as-export" },
         h(
           "div",
-          { class: "as-export-bar" },
-          h("div", { class: "as-tabs", role: "tablist" }, tabs),
-          h("div", { class: "as-export-actions" }, dlColabBtn, dlSpecBtn, copyBtn, openColabLink),
+          { class: "as-check-row" },
+          h("label", { class: "as-check" }, h("input", { type: "checkbox", checked: blk.rotary, onchange: (e) => { blk.rotary = e.target.checked; this.render(); } }), "RoPE (uncheck for NoPE)"),
+          h("label", { class: "as-check" }, h("input", { type: "checkbox", checked: blk.qk_norm, onchange: (e) => { blk.qk_norm = e.target.checked; this.render(); } }), "QK-Norm"),
+          h("label", { class: "as-check" }, h("input", { type: "checkbox", checked: blk.causal, onchange: (e) => { blk.causal = e.target.checked; this.render(); } }), "Causal mask"),
         ),
-        this.exportPre,
+        h(
+          "details",
+          { class: "as-adv-details" },
+          h("summary", {}, "Advanced layer knobs (Head dim, Window W, Latent KV, Norm)"),
+          h(
+            "div",
+            { class: "as-form-grid", style: "margin-top:0.55rem" },
+            h("label", { class: "as-field" }, "Head Dim", h("input", { type: "number", class: "as-input", min: 4, value: blk.dim_head, onchange: (e) => { blk.dim_head = Math.max(4, parseInt(e.target.value, 10) || 16); this.render(); } })),
+            blk.attn === "local_swa"
+              ? h("label", { class: "as-field" }, "Window W", h("input", { type: "number", class: "as-input", min: 2, value: blk.window_size || 8, onchange: (e) => { blk.window_size = Math.max(2, parseInt(e.target.value, 10) || 8); this.render(); } }))
+              : null,
+            blk.attn === "mla"
+              ? h("label", { class: "as-field" }, "Latent KV Dim", h("input", { type: "number", class: "as-input", min: 8, value: blk.latent_kv || 24, onchange: (e) => { blk.latent_kv = Math.max(8, parseInt(e.target.value, 10) || 24); this.render(); } }))
+              : null,
+            h(
+              "label",
+              { class: "as-field" },
+              "Pre-Norm",
+              h(
+                "select",
+                { class: "as-select", onchange: (e) => { blk.norm = e.target.value; this.render(); } },
+                [
+                  ["rms_norm", "RMSNorm"],
+                  ["layer_norm", "LayerNorm"],
+                ].map(([v, l]) => h("option", { value: v, selected: blk.norm === v }, l)),
+              ),
+            ),
+          ),
+        ),
       );
     }
 
-    activeCode() {
-      if (this.exportTab === "rust") return generateRustCode(this.spec);
-      if (this.exportTab === "data") return generateDataPrepCode(this.spec);
-      if (this.exportTab === "json") return serializeSpec(this.spec);
-      return (
-        `# One-Click Google Colab Pipeline for "${this.spec.name}"\n` +
-        `# Click "⬇️ Download Colab .ipynb" above and upload to https://colab.research.google.com\n` +
-        `# OR click "▶ Open in Google Colab ↗" and paste your spec.json into Step 2!\n\n` +
-        `# What the generated .ipynb runs automatically:\n` +
-        `#   Cell 1: Installs Rust toolchain (1.85+) & clones attention-rs (auto-detects CUDA GPU)\n` +
-        `#   Cell 2: Writes your exact drag-and-drop spec.json (${this.spec.blocks.length} blocks, ${this.spec.modality}/${this.spec.task})\n` +
-        `#   Cell 3: Converts your data into standardized ATDS v1 (manifest.json + *.safetensors)\n` +
-        `#   Cell 4: Trains in pure Rust, evaluates test accuracy/loss, & fine-tunes with frozen early blocks\n` +
-        `#   Cell 5: Runs native Rust deployment inference & downloads your self-describing .safetensors weights\n\n` +
-        `# Preview of embedded work/spec.json:\n` +
-        serializeSpec(this.spec)
-      );
-    }
+    renderStep3() {
+      const code =
+        this.exportTab === "rust"
+          ? generateRustCode(this.spec)
+          : this.exportTab === "data"
+            ? generateDataPrepCode(this.spec)
+            : serializeSpec(this.spec);
 
-    refreshExport() {
-      if (this.exportPre) this.exportPre.textContent = this.activeCode();
+      const copyBtn = h("button", { type: "button", class: "as-btn as-btn--sm", onclick: () => copyText(code, copyBtn) }, "📋 Copy code");
+
+      return h(
+        "div",
+        {},
+        h(
+          "div",
+          { class: "as-launch-hero" },
+          h(
+            "div",
+            {},
+            h("h3", {}, `Your ${this.spec.name} pipeline is ready to train`),
+            h(
+              "p",
+              {},
+              `Includes your exact ${this.spec.blocks.length}-block ${this.spec.modality} architecture, standardized ATDS v1 data prep, pure-Rust training, test eval, selective fine-tuning, and .safetensors export.`,
+            ),
+          ),
+          h(
+            "div",
+            { class: "as-launch-btns" },
+            h(
+              "button",
+              {
+                type: "button",
+                class: "as-btn as-btn--colab",
+                onclick: () => downloadFile(`${this.spec.name}_colab.ipynb`, generateColabNotebook(this.spec), "application/x-ipynb+json"),
+              },
+              "⬇️ Download 1-Click Colab (.ipynb)",
+            ),
+            h("a", { class: "as-btn as-btn--primary", href: COLAB_TEMPLATE_URL, target: "_blank", rel: "noopener" }, "▶ Open in Google Colab ↗"),
+            h("button", { type: "button", class: "as-btn", onclick: () => downloadFile(`${this.spec.name}.spec.json`, serializeSpec(this.spec), "application/json") }, "⬇️ spec.json"),
+          ),
+        ),
+        h(
+          "div",
+          { class: "as-code-header" },
+          h(
+            "div",
+            { class: "as-tabs", role: "tablist" },
+            [
+              ["rust", "🦀 Rust Train & Deploy"],
+              ["data", "📦 Data Prep (ATDS v1)"],
+              ["json", "📄 spec.json"],
+            ].map(([k, label]) =>
+              h(
+                "button",
+                {
+                  type: "button",
+                  class: "as-tab",
+                  "aria-selected": String(this.exportTab === k),
+                  onclick: () => {
+                    this.exportTab = k;
+                    this.render();
+                  },
+                },
+                label,
+              ),
+            ),
+          ),
+          copyBtn,
+        ),
+        h("pre", { class: "as-code" }, h("code", {}, code)),
+        h(
+          "div",
+          { class: "as-footer-actions" },
+          h("button", { type: "button", class: "as-btn as-btn--ghost", onclick: () => { this.step = 2; this.render(); } }, "← Back to Block Canvas"),
+          h("button", { type: "button", class: "as-btn as-btn--ghost", onclick: () => { this.step = 1; this.render(); } }, "Start Over with Another Modality"),
+        ),
+      );
     }
   }
 
@@ -1640,7 +1249,7 @@ save_file({"stream_a": stream_a[split:], "stream_b": stream_b[split:], "labels":
       new AutoStudio(root);
     } catch (e) {
       console.error("auto-studio", e);
-      root.innerHTML = `<p style="color:#c62828">AutoTransformer Studio failed to load: ${e.message}</p>`;
+      root.innerHTML = `<p style="color:#dc2626">AutoTransformer Studio failed to load: ${e.message}</p>`;
     }
   }
 
