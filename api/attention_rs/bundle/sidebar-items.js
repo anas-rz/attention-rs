@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"constant":["FORMAT","SELF_ATTENTION_MODULES"],"fn":["attention_config","build_self_attention","lsh_config"],"struct":["Bundle","LayerConfig"],"type":["DynSelfAttention"]};
+window.SIDEBAR_ITEMS = {"constant":["FORMAT","SELF_ATTENTION_MODULES"],"fn":["attention_config","build_self_attention","lsh_config"],"struct":["Bundle","LayerConfig","MmapBundle"],"type":["DynSelfAttention"]};

@@ -25,588 +25,728 @@
 <a href=#25 id=25 data-nosnippet>25</a>//! [`Bundle::self_attention`].
 <a href=#26 id=26 data-nosnippet>26</a>
 <a href=#27 id=27 data-nosnippet>27</a></span><span class="kw">use </span>std::collections::HashMap;
-<a href=#28 id=28 data-nosnippet>28</a><span class="kw">use </span>std::path::Path;
-<a href=#29 id=29 data-nosnippet>29</a>
-<a href=#30 id=30 data-nosnippet>30</a><span class="kw">use </span>candle_core::{DType, Device, <span class="prelude-ty">Result</span>, Tensor, bail};
-<a href=#31 id=31 data-nosnippet>31</a><span class="kw">use </span>candle_nn::VarBuilder;
-<a href=#32 id=32 data-nosnippet>32</a><span class="kw">use </span>serde_json::Value;
-<a href=#33 id=33 data-nosnippet>33</a>
-<a href=#34 id=34 data-nosnippet>34</a><span class="kw">use </span><span class="kw">crate</span>::SelfAttention;
-<a href=#35 id=35 data-nosnippet>35</a><span class="kw">use </span><span class="kw">crate</span>::agent::AgentSelfAttention;
-<a href=#36 id=36 data-nosnippet>36</a><span class="kw">use </span><span class="kw">crate</span>::block_recurrent::{BlockRecurrentAttention, BlockRecurrentConfig};
-<a href=#37 id=37 data-nosnippet>37</a><span class="kw">use </span><span class="kw">crate</span>::fastformer::Fastformer;
-<a href=#38 id=38 data-nosnippet>38</a><span class="kw">use </span><span class="kw">crate</span>::flash::{Flash, FlashConfig, FlashNorm, Gau};
-<a href=#39 id=39 data-nosnippet>39</a><span class="kw">use </span><span class="kw">crate</span>::h_transformer::HAttention1D;
-<a href=#40 id=40 data-nosnippet>40</a><span class="kw">use </span><span class="kw">crate</span>::infini::InfiniAttention;
-<a href=#41 id=41 data-nosnippet>41</a><span class="kw">use </span><span class="kw">crate</span>::linear::LinearAttention;
-<a href=#42 id=42 data-nosnippet>42</a><span class="kw">use </span><span class="kw">crate</span>::linformer::LinformerAttention;
-<a href=#43 id=43 data-nosnippet>43</a><span class="kw">use </span><span class="kw">crate</span>::local::{LocalAttentionConfig, LocalMHA};
-<a href=#44 id=44 data-nosnippet>44</a><span class="kw">use </span><span class="kw">crate</span>::long_short::LongShortAttention;
-<a href=#45 id=45 data-nosnippet>45</a><span class="kw">use </span><span class="kw">crate</span>::memory_compressed::MemoryCompressedAttention;
-<a href=#46 id=46 data-nosnippet>46</a><span class="kw">use </span><span class="kw">crate</span>::memory_efficient::MemoryEfficientAttention;
-<a href=#47 id=47 data-nosnippet>47</a><span class="kw">use </span><span class="kw">crate</span>::mha::{Attention, AttentionConfig, RelPosBias};
-<a href=#48 id=48 data-nosnippet>48</a><span class="kw">use </span><span class="kw">crate</span>::nsa::{NsaConfig, SparseAttention};
-<a href=#49 id=49 data-nosnippet>49</a><span class="kw">use </span><span class="kw">crate</span>::nystrom::NystromAttention;
-<a href=#50 id=50 data-nosnippet>50</a><span class="kw">use </span><span class="kw">crate</span>::perceiver::PerceiverAttention;
-<a href=#51 id=51 data-nosnippet>51</a><span class="kw">use </span><span class="kw">crate</span>::performer::{PerformerAttention, Stabilizer};
-<a href=#52 id=52 data-nosnippet>52</a><span class="kw">use </span><span class="kw">crate</span>::reformer::{LshConfig, LshSelfAttention};
-<a href=#53 id=53 data-nosnippet>53</a><span class="kw">use </span><span class="kw">crate</span>::rela::ReLA;
-<a href=#54 id=54 data-nosnippet>54</a><span class="kw">use </span><span class="kw">crate</span>::routing::{RoutingAttention, RoutingConfig};
-<a href=#55 id=55 data-nosnippet>55</a><span class="kw">use </span><span class="kw">crate</span>::sinkhorn::{SinkhornConfig, SinkhornSelfAttention};
-<a href=#56 id=56 data-nosnippet>56</a><span class="kw">use </span><span class="kw">crate</span>::taylor::{TaylorConfig, TaylorSeriesLinearAttn};
-<a href=#57 id=57 data-nosnippet>57</a>
-<a href=#58 id=58 data-nosnippet>58</a><span class="doccomment">/// The `format` value `attention_rs_bridge.save_bundle` writes into the metadata.
-<a href=#59 id=59 data-nosnippet>59</a></span><span class="kw">pub const </span>FORMAT: <span class="kw-2">&amp;</span>str = <span class="string">"attention-rs-bundle"</span>;
+<a href=#28 id=28 data-nosnippet>28</a><span class="kw">use </span>std::io::Read;
+<a href=#29 id=29 data-nosnippet>29</a><span class="kw">use </span>std::path::Path;
+<a href=#30 id=30 data-nosnippet>30</a><span class="kw">use </span>std::sync::Arc;
+<a href=#31 id=31 data-nosnippet>31</a>
+<a href=#32 id=32 data-nosnippet>32</a><span class="kw">use </span>candle_core::{DType, Device, <span class="prelude-ty">Result</span>, Shape, Tensor, bail};
+<a href=#33 id=33 data-nosnippet>33</a><span class="kw">use </span>candle_nn::VarBuilder;
+<a href=#34 id=34 data-nosnippet>34</a><span class="kw">use </span>candle_nn::var_builder::SimpleBackend;
+<a href=#35 id=35 data-nosnippet>35</a><span class="kw">use </span>serde_json::Value;
+<a href=#36 id=36 data-nosnippet>36</a>
+<a href=#37 id=37 data-nosnippet>37</a><span class="kw">use </span><span class="kw">crate</span>::SelfAttention;
+<a href=#38 id=38 data-nosnippet>38</a><span class="kw">use </span><span class="kw">crate</span>::agent::AgentSelfAttention;
+<a href=#39 id=39 data-nosnippet>39</a><span class="kw">use </span><span class="kw">crate</span>::block_recurrent::{BlockRecurrentAttention, BlockRecurrentConfig};
+<a href=#40 id=40 data-nosnippet>40</a><span class="kw">use </span><span class="kw">crate</span>::fastformer::Fastformer;
+<a href=#41 id=41 data-nosnippet>41</a><span class="kw">use </span><span class="kw">crate</span>::flash::{Flash, FlashConfig, FlashNorm, Gau};
+<a href=#42 id=42 data-nosnippet>42</a><span class="kw">use </span><span class="kw">crate</span>::h_transformer::HAttention1D;
+<a href=#43 id=43 data-nosnippet>43</a><span class="kw">use </span><span class="kw">crate</span>::infini::InfiniAttention;
+<a href=#44 id=44 data-nosnippet>44</a><span class="kw">use </span><span class="kw">crate</span>::linear::LinearAttention;
+<a href=#45 id=45 data-nosnippet>45</a><span class="kw">use </span><span class="kw">crate</span>::linformer::LinformerAttention;
+<a href=#46 id=46 data-nosnippet>46</a><span class="kw">use </span><span class="kw">crate</span>::local::{LocalAttentionConfig, LocalMHA};
+<a href=#47 id=47 data-nosnippet>47</a><span class="kw">use </span><span class="kw">crate</span>::long_short::LongShortAttention;
+<a href=#48 id=48 data-nosnippet>48</a><span class="kw">use </span><span class="kw">crate</span>::memory_compressed::MemoryCompressedAttention;
+<a href=#49 id=49 data-nosnippet>49</a><span class="kw">use </span><span class="kw">crate</span>::memory_efficient::MemoryEfficientAttention;
+<a href=#50 id=50 data-nosnippet>50</a><span class="kw">use </span><span class="kw">crate</span>::mha::{Attention, AttentionConfig, RelPosBias};
+<a href=#51 id=51 data-nosnippet>51</a><span class="kw">use </span><span class="kw">crate</span>::nsa::{NsaConfig, SparseAttention};
+<a href=#52 id=52 data-nosnippet>52</a><span class="kw">use </span><span class="kw">crate</span>::nystrom::NystromAttention;
+<a href=#53 id=53 data-nosnippet>53</a><span class="kw">use </span><span class="kw">crate</span>::perceiver::PerceiverAttention;
+<a href=#54 id=54 data-nosnippet>54</a><span class="kw">use </span><span class="kw">crate</span>::performer::{PerformerAttention, Stabilizer};
+<a href=#55 id=55 data-nosnippet>55</a><span class="kw">use </span><span class="kw">crate</span>::reformer::{LshConfig, LshSelfAttention};
+<a href=#56 id=56 data-nosnippet>56</a><span class="kw">use </span><span class="kw">crate</span>::rela::ReLA;
+<a href=#57 id=57 data-nosnippet>57</a><span class="kw">use </span><span class="kw">crate</span>::routing::{RoutingAttention, RoutingConfig};
+<a href=#58 id=58 data-nosnippet>58</a><span class="kw">use </span><span class="kw">crate</span>::sinkhorn::{SinkhornConfig, SinkhornSelfAttention};
+<a href=#59 id=59 data-nosnippet>59</a><span class="kw">use </span><span class="kw">crate</span>::taylor::{TaylorConfig, TaylorSeriesLinearAttn};
 <a href=#60 id=60 data-nosnippet>60</a>
-<a href=#61 id=61 data-nosnippet>61</a><span class="doccomment">/// Modules [`build_self_attention`] builds. Keep in sync with `SEQUENCE_MODULES` in
-<a href=#62 id=62 data-nosnippet>62</a>/// `python/attention_rs_bridge/__init__.py`.
-<a href=#63 id=63 data-nosnippet>63</a></span><span class="kw">pub const </span>SELF_ATTENTION_MODULES: <span class="kw-2">&amp;</span>[<span class="kw-2">&amp;</span>str] = <span class="kw-2">&amp;</span>[
-<a href=#64 id=64 data-nosnippet>64</a>    <span class="string">"mha"</span>,
-<a href=#65 id=65 data-nosnippet>65</a>    <span class="string">"memory_efficient"</span>,
-<a href=#66 id=66 data-nosnippet>66</a>    <span class="string">"linear"</span>,
-<a href=#67 id=67 data-nosnippet>67</a>    <span class="string">"performer"</span>,
-<a href=#68 id=68 data-nosnippet>68</a>    <span class="string">"linformer"</span>,
-<a href=#69 id=69 data-nosnippet>69</a>    <span class="string">"nystrom"</span>,
-<a href=#70 id=70 data-nosnippet>70</a>    <span class="string">"local_mha"</span>,
-<a href=#71 id=71 data-nosnippet>71</a>    <span class="string">"fastformer"</span>,
-<a href=#72 id=72 data-nosnippet>72</a>    <span class="string">"memory_compressed"</span>,
-<a href=#73 id=73 data-nosnippet>73</a>    <span class="string">"rela"</span>,
-<a href=#74 id=74 data-nosnippet>74</a>    <span class="string">"gau"</span>,
-<a href=#75 id=75 data-nosnippet>75</a>    <span class="string">"flash"</span>,
-<a href=#76 id=76 data-nosnippet>76</a>    <span class="string">"long_short"</span>,
-<a href=#77 id=77 data-nosnippet>77</a>    <span class="string">"h_transformer"</span>,
-<a href=#78 id=78 data-nosnippet>78</a>    <span class="string">"agent"</span>,
-<a href=#79 id=79 data-nosnippet>79</a>    <span class="string">"taylor"</span>,
-<a href=#80 id=80 data-nosnippet>80</a>    <span class="string">"infini"</span>,
-<a href=#81 id=81 data-nosnippet>81</a>    <span class="string">"perceiver"</span>,
-<a href=#82 id=82 data-nosnippet>82</a>    <span class="string">"sinkhorn"</span>,
-<a href=#83 id=83 data-nosnippet>83</a>    <span class="string">"routing"</span>,
-<a href=#84 id=84 data-nosnippet>84</a>    <span class="string">"reformer"</span>,
-<a href=#85 id=85 data-nosnippet>85</a>    <span class="string">"nsa"</span>,
-<a href=#86 id=86 data-nosnippet>86</a>    <span class="string">"block_recurrent"</span>,
-<a href=#87 id=87 data-nosnippet>87</a>];
-<a href=#88 id=88 data-nosnippet>88</a>
-<a href=#89 id=89 data-nosnippet>89</a><span class="doccomment">/// A boxed layer that can be shared across threads (e.g. by a server).
-<a href=#90 id=90 data-nosnippet>90</a></span><span class="kw">pub type </span>DynSelfAttention = Box&lt;<span class="kw">dyn </span>SelfAttention + Send + Sync&gt;;
+<a href=#61 id=61 data-nosnippet>61</a><span class="doccomment">/// The `format` value `attention_rs_bridge.save_bundle` writes into the metadata.
+<a href=#62 id=62 data-nosnippet>62</a></span><span class="kw">pub const </span>FORMAT: <span class="kw-2">&amp;</span>str = <span class="string">"attention-rs-bundle"</span>;
+<a href=#63 id=63 data-nosnippet>63</a>
+<a href=#64 id=64 data-nosnippet>64</a><span class="doccomment">/// Modules [`build_self_attention`] builds. Keep in sync with `SEQUENCE_MODULES` in
+<a href=#65 id=65 data-nosnippet>65</a>/// `python/attention_rs_bridge/__init__.py`.
+<a href=#66 id=66 data-nosnippet>66</a></span><span class="kw">pub const </span>SELF_ATTENTION_MODULES: <span class="kw-2">&amp;</span>[<span class="kw-2">&amp;</span>str] = <span class="kw-2">&amp;</span>[
+<a href=#67 id=67 data-nosnippet>67</a>    <span class="string">"mha"</span>,
+<a href=#68 id=68 data-nosnippet>68</a>    <span class="string">"memory_efficient"</span>,
+<a href=#69 id=69 data-nosnippet>69</a>    <span class="string">"linear"</span>,
+<a href=#70 id=70 data-nosnippet>70</a>    <span class="string">"performer"</span>,
+<a href=#71 id=71 data-nosnippet>71</a>    <span class="string">"linformer"</span>,
+<a href=#72 id=72 data-nosnippet>72</a>    <span class="string">"nystrom"</span>,
+<a href=#73 id=73 data-nosnippet>73</a>    <span class="string">"local_mha"</span>,
+<a href=#74 id=74 data-nosnippet>74</a>    <span class="string">"fastformer"</span>,
+<a href=#75 id=75 data-nosnippet>75</a>    <span class="string">"memory_compressed"</span>,
+<a href=#76 id=76 data-nosnippet>76</a>    <span class="string">"rela"</span>,
+<a href=#77 id=77 data-nosnippet>77</a>    <span class="string">"gau"</span>,
+<a href=#78 id=78 data-nosnippet>78</a>    <span class="string">"flash"</span>,
+<a href=#79 id=79 data-nosnippet>79</a>    <span class="string">"long_short"</span>,
+<a href=#80 id=80 data-nosnippet>80</a>    <span class="string">"h_transformer"</span>,
+<a href=#81 id=81 data-nosnippet>81</a>    <span class="string">"agent"</span>,
+<a href=#82 id=82 data-nosnippet>82</a>    <span class="string">"taylor"</span>,
+<a href=#83 id=83 data-nosnippet>83</a>    <span class="string">"infini"</span>,
+<a href=#84 id=84 data-nosnippet>84</a>    <span class="string">"perceiver"</span>,
+<a href=#85 id=85 data-nosnippet>85</a>    <span class="string">"sinkhorn"</span>,
+<a href=#86 id=86 data-nosnippet>86</a>    <span class="string">"routing"</span>,
+<a href=#87 id=87 data-nosnippet>87</a>    <span class="string">"reformer"</span>,
+<a href=#88 id=88 data-nosnippet>88</a>    <span class="string">"nsa"</span>,
+<a href=#89 id=89 data-nosnippet>89</a>    <span class="string">"block_recurrent"</span>,
+<a href=#90 id=90 data-nosnippet>90</a>];
 <a href=#91 id=91 data-nosnippet>91</a>
-<a href=#92 id=92 data-nosnippet>92</a><span class="doccomment">/// The contents of a bundle file.
-<a href=#93 id=93 data-nosnippet>93</a></span><span class="attr">#[derive(Debug, Clone)]
-<a href=#94 id=94 data-nosnippet>94</a></span><span class="kw">pub struct </span>Bundle {
-<a href=#95 id=95 data-nosnippet>95</a>    config: Value,
-<a href=#96 id=96 data-nosnippet>96</a>    tensors: HashMap&lt;String, Tensor&gt;,
-<a href=#97 id=97 data-nosnippet>97</a>    device: Device,
-<a href=#98 id=98 data-nosnippet>98</a>}
-<a href=#99 id=99 data-nosnippet>99</a>
-<a href=#100 id=100 data-nosnippet>100</a><span class="kw">impl </span>Bundle {
-<a href=#101 id=101 data-nosnippet>101</a>    <span class="doccomment">/// Read a bundle, placing its tensors on `device`.
-<a href=#102 id=102 data-nosnippet>102</a>    </span><span class="kw">pub fn </span>load(path: <span class="kw">impl </span>AsRef&lt;Path&gt;, device: <span class="kw-2">&amp;</span>Device) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="self">Self</span>&gt; {
-<a href=#103 id=103 data-nosnippet>103</a>        <span class="kw">let </span>path = path.as_ref();
-<a href=#104 id=104 data-nosnippet>104</a>        <span class="kw">let </span>bytes = std::fs::read(path)
-<a href=#105 id=105 data-nosnippet>105</a>            .map_err(|e| candle_core::Error::msg(<span class="macro">format!</span>(<span class="string">"{}: {e}"</span>, path.display())))<span class="question-mark">?</span>;
-<a href=#106 id=106 data-nosnippet>106</a>        <span class="self">Self</span>::from_bytes(<span class="kw-2">&amp;</span>bytes, device)
-<a href=#107 id=107 data-nosnippet>107</a>    }
-<a href=#108 id=108 data-nosnippet>108</a>
-<a href=#109 id=109 data-nosnippet>109</a>    <span class="doccomment">/// Parse a bundle from memory.
-<a href=#110 id=110 data-nosnippet>110</a>    </span><span class="kw">pub fn </span>from_bytes(bytes: <span class="kw-2">&amp;</span>[u8], device: <span class="kw-2">&amp;</span>Device) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="self">Self</span>&gt; {
-<a href=#111 id=111 data-nosnippet>111</a>        <span class="kw">let </span>(<span class="kw">_</span>, meta) = safetensors::SafeTensors::read_metadata(bytes)
-<a href=#112 id=112 data-nosnippet>112</a>            .map_err(|e| candle_core::Error::msg(<span class="macro">format!</span>(<span class="string">"not a safetensors file: {e}"</span>)))<span class="question-mark">?</span>;
-<a href=#113 id=113 data-nosnippet>113</a>        <span class="kw">let </span><span class="prelude-val">Some</span>(config) = meta.metadata().as_ref().and_then(|m| m.get(<span class="string">"config"</span>)) <span class="kw">else </span>{
-<a href=#114 id=114 data-nosnippet>114</a>            <span class="macro">bail!</span>(<span class="string">"no `config` in the safetensors metadata (write bundles with save_bundle)"</span>);
-<a href=#115 id=115 data-nosnippet>115</a>        };
-<a href=#116 id=116 data-nosnippet>116</a>        <span class="kw">let </span>config = serde_json::from_str(config)
-<a href=#117 id=117 data-nosnippet>117</a>            .map_err(|e| candle_core::Error::msg(<span class="macro">format!</span>(<span class="string">"bundle config is not JSON: {e}"</span>)))<span class="question-mark">?</span>;
-<a href=#118 id=118 data-nosnippet>118</a>        <span class="kw">let </span>tensors = candle_core::safetensors::load_buffer(bytes, device)<span class="question-mark">?</span>;
-<a href=#119 id=119 data-nosnippet>119</a>        <span class="prelude-val">Ok</span>(<span class="self">Self </span>{
-<a href=#120 id=120 data-nosnippet>120</a>            config,
-<a href=#121 id=121 data-nosnippet>121</a>            tensors,
-<a href=#122 id=122 data-nosnippet>122</a>            device: device.clone(),
-<a href=#123 id=123 data-nosnippet>123</a>        })
-<a href=#124 id=124 data-nosnippet>124</a>    }
-<a href=#125 id=125 data-nosnippet>125</a>
-<a href=#126 id=126 data-nosnippet>126</a>    <span class="doccomment">/// The JSON config stored with the weights.
-<a href=#127 id=127 data-nosnippet>127</a>    </span><span class="kw">pub fn </span>config(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="kw-2">&amp;</span>Value {
-<a href=#128 id=128 data-nosnippet>128</a>        <span class="kw-2">&amp;</span><span class="self">self</span>.config
-<a href=#129 id=129 data-nosnippet>129</a>    }
-<a href=#130 id=130 data-nosnippet>130</a>
-<a href=#131 id=131 data-nosnippet>131</a>    <span class="doccomment">/// An extra (non-weight) tensor, such as a reference input saved with the model.
-<a href=#132 id=132 data-nosnippet>132</a>    </span><span class="kw">pub fn </span>tensor(<span class="kw-2">&amp;</span><span class="self">self</span>, name: <span class="kw-2">&amp;</span>str) -&gt; <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span>Tensor&gt; {
-<a href=#133 id=133 data-nosnippet>133</a>        <span class="self">self</span>.tensors.get(name)
-<a href=#134 id=134 data-nosnippet>134</a>    }
-<a href=#135 id=135 data-nosnippet>135</a>
-<a href=#136 id=136 data-nosnippet>136</a>    <span class="doccomment">/// A `VarBuilder` over the weights (`model.` stripped), converting them to `dtype`.
-<a href=#137 id=137 data-nosnippet>137</a>    </span><span class="kw">pub fn </span>var_builder(<span class="kw-2">&amp;</span><span class="self">self</span>, dtype: DType) -&gt; VarBuilder&lt;<span class="lifetime">'static</span>&gt; {
-<a href=#138 id=138 data-nosnippet>138</a>        <span class="kw">let </span>weights: HashMap&lt;String, Tensor&gt; = <span class="self">self
-<a href=#139 id=139 data-nosnippet>139</a>            </span>.tensors
-<a href=#140 id=140 data-nosnippet>140</a>            .iter()
-<a href=#141 id=141 data-nosnippet>141</a>            .filter_map(|(k, v)| k.strip_prefix(<span class="string">"model."</span>).map(|k| (k.to_string(), v.clone())))
-<a href=#142 id=142 data-nosnippet>142</a>            .collect();
-<a href=#143 id=143 data-nosnippet>143</a>        VarBuilder::from_tensors(weights, dtype, <span class="kw-2">&amp;</span><span class="self">self</span>.device)
-<a href=#144 id=144 data-nosnippet>144</a>    }
-<a href=#145 id=145 data-nosnippet>145</a>
-<a href=#146 id=146 data-nosnippet>146</a>    <span class="doccomment">/// Build the layer when the whole bundle is one layer (its config is the layer config), in f32.
-<a href=#147 id=147 data-nosnippet>147</a>    </span><span class="kw">pub fn </span>self_attention(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="prelude-ty">Result</span>&lt;DynSelfAttention&gt; {
-<a href=#148 id=148 data-nosnippet>148</a>        build_self_attention(<span class="kw-2">&amp;</span><span class="self">self</span>.config, <span class="self">self</span>.var_builder(DType::F32))
-<a href=#149 id=149 data-nosnippet>149</a>    }
-<a href=#150 id=150 data-nosnippet>150</a>}
-<a href=#151 id=151 data-nosnippet>151</a>
-<a href=#152 id=152 data-nosnippet>152</a><span class="doccomment">/// Typed access to a layer config, with errors that name the missing key.
-<a href=#153 id=153 data-nosnippet>153</a></span><span class="attr">#[derive(Debug, Clone, Copy)]
-<a href=#154 id=154 data-nosnippet>154</a></span><span class="kw">pub struct </span>LayerConfig&lt;<span class="lifetime">'a</span>&gt;(<span class="kw">pub </span><span class="kw-2">&amp;</span><span class="lifetime">'a </span>Value);
-<a href=#155 id=155 data-nosnippet>155</a>
-<a href=#156 id=156 data-nosnippet>156</a><span class="kw">impl </span>LayerConfig&lt;<span class="lifetime">'_</span>&gt; {
-<a href=#157 id=157 data-nosnippet>157</a>    <span class="kw">pub fn </span>module(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="kw-2">&amp;</span>str&gt; {
-<a href=#158 id=158 data-nosnippet>158</a>        <span class="self">self</span>.<span class="number">0
-<a href=#159 id=159 data-nosnippet>159</a>            </span>.get(<span class="string">"module"</span>)
-<a href=#160 id=160 data-nosnippet>160</a>            .and_then(Value::as_str)
-<a href=#161 id=161 data-nosnippet>161</a>            .ok_or_else(|| candle_core::Error::msg(<span class="string">"config has no `module`"</span>))
-<a href=#162 id=162 data-nosnippet>162</a>    }
+<a href=#92 id=92 data-nosnippet>92</a><span class="doccomment">/// A boxed layer that can be shared across threads (e.g. by a server).
+<a href=#93 id=93 data-nosnippet>93</a></span><span class="kw">pub type </span>DynSelfAttention = Box&lt;<span class="kw">dyn </span>SelfAttention + Send + Sync&gt;;
+<a href=#94 id=94 data-nosnippet>94</a>
+<a href=#95 id=95 data-nosnippet>95</a><span class="doccomment">/// The contents of a bundle file.
+<a href=#96 id=96 data-nosnippet>96</a></span><span class="attr">#[derive(Debug, Clone)]
+<a href=#97 id=97 data-nosnippet>97</a></span><span class="kw">pub struct </span>Bundle {
+<a href=#98 id=98 data-nosnippet>98</a>    config: Value,
+<a href=#99 id=99 data-nosnippet>99</a>    tensors: HashMap&lt;String, Tensor&gt;,
+<a href=#100 id=100 data-nosnippet>100</a>    device: Device,
+<a href=#101 id=101 data-nosnippet>101</a>}
+<a href=#102 id=102 data-nosnippet>102</a>
+<a href=#103 id=103 data-nosnippet>103</a><span class="kw">impl </span>Bundle {
+<a href=#104 id=104 data-nosnippet>104</a>    <span class="doccomment">/// Read a bundle, placing its tensors on `device`.
+<a href=#105 id=105 data-nosnippet>105</a>    </span><span class="kw">pub fn </span>load(path: <span class="kw">impl </span>AsRef&lt;Path&gt;, device: <span class="kw-2">&amp;</span>Device) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="self">Self</span>&gt; {
+<a href=#106 id=106 data-nosnippet>106</a>        <span class="kw">let </span>path = path.as_ref();
+<a href=#107 id=107 data-nosnippet>107</a>        <span class="kw">let </span>bytes = std::fs::read(path)
+<a href=#108 id=108 data-nosnippet>108</a>            .map_err(|e| candle_core::Error::msg(<span class="macro">format!</span>(<span class="string">"{}: {e}"</span>, path.display())))<span class="question-mark">?</span>;
+<a href=#109 id=109 data-nosnippet>109</a>        <span class="self">Self</span>::from_bytes(<span class="kw-2">&amp;</span>bytes, device)
+<a href=#110 id=110 data-nosnippet>110</a>    }
+<a href=#111 id=111 data-nosnippet>111</a>
+<a href=#112 id=112 data-nosnippet>112</a>    <span class="doccomment">/// Parse a bundle from memory.
+<a href=#113 id=113 data-nosnippet>113</a>    </span><span class="kw">pub fn </span>from_bytes(bytes: <span class="kw-2">&amp;</span>[u8], device: <span class="kw-2">&amp;</span>Device) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="self">Self</span>&gt; {
+<a href=#114 id=114 data-nosnippet>114</a>        <span class="kw">let </span>(<span class="kw">_</span>, meta) = safetensors::SafeTensors::read_metadata(bytes)
+<a href=#115 id=115 data-nosnippet>115</a>            .map_err(|e| candle_core::Error::msg(<span class="macro">format!</span>(<span class="string">"not a safetensors file: {e}"</span>)))<span class="question-mark">?</span>;
+<a href=#116 id=116 data-nosnippet>116</a>        <span class="kw">let </span><span class="prelude-val">Some</span>(config) = meta.metadata().as_ref().and_then(|m| m.get(<span class="string">"config"</span>)) <span class="kw">else </span>{
+<a href=#117 id=117 data-nosnippet>117</a>            <span class="macro">bail!</span>(<span class="string">"no `config` in the safetensors metadata (write bundles with save_bundle)"</span>);
+<a href=#118 id=118 data-nosnippet>118</a>        };
+<a href=#119 id=119 data-nosnippet>119</a>        <span class="kw">let </span>config = serde_json::from_str(config)
+<a href=#120 id=120 data-nosnippet>120</a>            .map_err(|e| candle_core::Error::msg(<span class="macro">format!</span>(<span class="string">"bundle config is not JSON: {e}"</span>)))<span class="question-mark">?</span>;
+<a href=#121 id=121 data-nosnippet>121</a>        <span class="kw">let </span>tensors = candle_core::safetensors::load_buffer(bytes, device)<span class="question-mark">?</span>;
+<a href=#122 id=122 data-nosnippet>122</a>        <span class="prelude-val">Ok</span>(<span class="self">Self </span>{
+<a href=#123 id=123 data-nosnippet>123</a>            config,
+<a href=#124 id=124 data-nosnippet>124</a>            tensors,
+<a href=#125 id=125 data-nosnippet>125</a>            device: device.clone(),
+<a href=#126 id=126 data-nosnippet>126</a>        })
+<a href=#127 id=127 data-nosnippet>127</a>    }
+<a href=#128 id=128 data-nosnippet>128</a>
+<a href=#129 id=129 data-nosnippet>129</a>    <span class="doccomment">/// The JSON config stored with the weights.
+<a href=#130 id=130 data-nosnippet>130</a>    </span><span class="kw">pub fn </span>config(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="kw-2">&amp;</span>Value {
+<a href=#131 id=131 data-nosnippet>131</a>        <span class="kw-2">&amp;</span><span class="self">self</span>.config
+<a href=#132 id=132 data-nosnippet>132</a>    }
+<a href=#133 id=133 data-nosnippet>133</a>
+<a href=#134 id=134 data-nosnippet>134</a>    <span class="doccomment">/// An extra (non-weight) tensor, such as a reference input saved with the model.
+<a href=#135 id=135 data-nosnippet>135</a>    </span><span class="kw">pub fn </span>tensor(<span class="kw-2">&amp;</span><span class="self">self</span>, name: <span class="kw-2">&amp;</span>str) -&gt; <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span>Tensor&gt; {
+<a href=#136 id=136 data-nosnippet>136</a>        <span class="self">self</span>.tensors.get(name)
+<a href=#137 id=137 data-nosnippet>137</a>    }
+<a href=#138 id=138 data-nosnippet>138</a>
+<a href=#139 id=139 data-nosnippet>139</a>    <span class="doccomment">/// A `VarBuilder` over the weights (`model.` stripped), converting them to `dtype`.
+<a href=#140 id=140 data-nosnippet>140</a>    </span><span class="kw">pub fn </span>var_builder(<span class="kw-2">&amp;</span><span class="self">self</span>, dtype: DType) -&gt; VarBuilder&lt;<span class="lifetime">'static</span>&gt; {
+<a href=#141 id=141 data-nosnippet>141</a>        <span class="kw">let </span>weights: HashMap&lt;String, Tensor&gt; = <span class="self">self
+<a href=#142 id=142 data-nosnippet>142</a>            </span>.tensors
+<a href=#143 id=143 data-nosnippet>143</a>            .iter()
+<a href=#144 id=144 data-nosnippet>144</a>            .filter_map(|(k, v)| k.strip_prefix(<span class="string">"model."</span>).map(|k| (k.to_string(), v.clone())))
+<a href=#145 id=145 data-nosnippet>145</a>            .collect();
+<a href=#146 id=146 data-nosnippet>146</a>        VarBuilder::from_tensors(weights, dtype, <span class="kw-2">&amp;</span><span class="self">self</span>.device)
+<a href=#147 id=147 data-nosnippet>147</a>    }
+<a href=#148 id=148 data-nosnippet>148</a>
+<a href=#149 id=149 data-nosnippet>149</a>    <span class="doccomment">/// Build the layer when the whole bundle is one layer (its config is the layer config), in f32.
+<a href=#150 id=150 data-nosnippet>150</a>    </span><span class="kw">pub fn </span>self_attention(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="prelude-ty">Result</span>&lt;DynSelfAttention&gt; {
+<a href=#151 id=151 data-nosnippet>151</a>        <span class="self">self</span>.self_attention_with_dtype(DType::F32)
+<a href=#152 id=152 data-nosnippet>152</a>    }
+<a href=#153 id=153 data-nosnippet>153</a>
+<a href=#154 id=154 data-nosnippet>154</a>    <span class="doccomment">/// Build the layer when the whole bundle is one layer, casting weights to `dtype`.
+<a href=#155 id=155 data-nosnippet>155</a>    </span><span class="kw">pub fn </span>self_attention_with_dtype(<span class="kw-2">&amp;</span><span class="self">self</span>, dtype: DType) -&gt; <span class="prelude-ty">Result</span>&lt;DynSelfAttention&gt; {
+<a href=#156 id=156 data-nosnippet>156</a>        build_self_attention(<span class="kw-2">&amp;</span><span class="self">self</span>.config, <span class="self">self</span>.var_builder(dtype))
+<a href=#157 id=157 data-nosnippet>157</a>    }
+<a href=#158 id=158 data-nosnippet>158</a>}
+<a href=#159 id=159 data-nosnippet>159</a>
+<a href=#160 id=160 data-nosnippet>160</a><span class="doccomment">/// Shared [`candle_core::safetensors::MmapedSafetensors`] adapter so multiple [`VarBuilder`]s
+<a href=#161 id=161 data-nosnippet>161</a>/// derived from an [`MmapBundle`] reuse the same memory mapping without remapping the file.
+<a href=#162 id=162 data-nosnippet>162</a></span><span class="kw">struct </span>SharedMmap(Arc&lt;candle_core::safetensors::MmapedSafetensors&gt;);
 <a href=#163 id=163 data-nosnippet>163</a>
-<a href=#164 id=164 data-nosnippet>164</a>    <span class="kw">pub fn </span>usize(<span class="kw-2">&amp;</span><span class="self">self</span>, key: <span class="kw-2">&amp;</span>str) -&gt; <span class="prelude-ty">Result</span>&lt;usize&gt; {
-<a href=#165 id=165 data-nosnippet>165</a>        <span class="self">self</span>.opt_usize(key)<span class="question-mark">?
-<a href=#166 id=166 data-nosnippet>166</a>            </span>.ok_or_else(|| candle_core::Error::msg(<span class="macro">format!</span>(<span class="string">"config needs `{key}` (an integer)"</span>)))
-<a href=#167 id=167 data-nosnippet>167</a>    }
-<a href=#168 id=168 data-nosnippet>168</a>
-<a href=#169 id=169 data-nosnippet>169</a>    <span class="kw">pub fn </span>opt_usize(<span class="kw-2">&amp;</span><span class="self">self</span>, key: <span class="kw-2">&amp;</span>str) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="prelude-ty">Option</span>&lt;usize&gt;&gt; {
-<a href=#170 id=170 data-nosnippet>170</a>        <span class="kw">match </span><span class="self">self</span>.<span class="number">0</span>.get(key) {
-<a href=#171 id=171 data-nosnippet>171</a>            <span class="prelude-val">None </span>| <span class="prelude-val">Some</span>(Value::Null) =&gt; <span class="prelude-val">Ok</span>(<span class="prelude-val">None</span>),
-<a href=#172 id=172 data-nosnippet>172</a>            <span class="prelude-val">Some</span>(v) =&gt; v.as_u64().map(|v| <span class="prelude-val">Some</span>(v <span class="kw">as </span>usize)).ok_or_else(|| {
-<a href=#173 id=173 data-nosnippet>173</a>                candle_core::Error::msg(<span class="macro">format!</span>(<span class="string">"config `{key}` must be an integer"</span>))
-<a href=#174 id=174 data-nosnippet>174</a>            }),
-<a href=#175 id=175 data-nosnippet>175</a>        }
-<a href=#176 id=176 data-nosnippet>176</a>    }
-<a href=#177 id=177 data-nosnippet>177</a>
-<a href=#178 id=178 data-nosnippet>178</a>    <span class="doccomment">/// Missing or `null` means `false`.
-<a href=#179 id=179 data-nosnippet>179</a>    </span><span class="kw">pub fn </span>bool(<span class="kw-2">&amp;</span><span class="self">self</span>, key: <span class="kw-2">&amp;</span>str) -&gt; <span class="prelude-ty">Result</span>&lt;bool&gt; {
-<a href=#180 id=180 data-nosnippet>180</a>        <span class="kw">match </span><span class="self">self</span>.<span class="number">0</span>.get(key) {
-<a href=#181 id=181 data-nosnippet>181</a>            <span class="prelude-val">None </span>| <span class="prelude-val">Some</span>(Value::Null) =&gt; <span class="prelude-val">Ok</span>(<span class="bool-val">false</span>),
-<a href=#182 id=182 data-nosnippet>182</a>            <span class="prelude-val">Some</span>(v) =&gt; v
-<a href=#183 id=183 data-nosnippet>183</a>                .as_bool()
-<a href=#184 id=184 data-nosnippet>184</a>                .ok_or_else(|| candle_core::Error::msg(<span class="macro">format!</span>(<span class="string">"config `{key}` must be a bool"</span>))),
-<a href=#185 id=185 data-nosnippet>185</a>        }
-<a href=#186 id=186 data-nosnippet>186</a>    }
-<a href=#187 id=187 data-nosnippet>187</a>
-<a href=#188 id=188 data-nosnippet>188</a>    <span class="kw">pub fn </span>bool_or(<span class="kw-2">&amp;</span><span class="self">self</span>, key: <span class="kw-2">&amp;</span>str, default: bool) -&gt; <span class="prelude-ty">Result</span>&lt;bool&gt; {
-<a href=#189 id=189 data-nosnippet>189</a>        <span class="kw">match </span><span class="self">self</span>.<span class="number">0</span>.get(key) {
-<a href=#190 id=190 data-nosnippet>190</a>            <span class="prelude-val">None </span>| <span class="prelude-val">Some</span>(Value::Null) =&gt; <span class="prelude-val">Ok</span>(default),
-<a href=#191 id=191 data-nosnippet>191</a>            <span class="prelude-val">Some</span>(<span class="kw">_</span>) =&gt; <span class="self">self</span>.bool(key),
-<a href=#192 id=192 data-nosnippet>192</a>        }
-<a href=#193 id=193 data-nosnippet>193</a>    }
-<a href=#194 id=194 data-nosnippet>194</a>
-<a href=#195 id=195 data-nosnippet>195</a>    <span class="kw">pub fn </span>str(<span class="kw-2">&amp;</span><span class="self">self</span>, key: <span class="kw-2">&amp;</span>str) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="kw-2">&amp;</span>str&gt; {
-<a href=#196 id=196 data-nosnippet>196</a>        <span class="self">self</span>.<span class="number">0
-<a href=#197 id=197 data-nosnippet>197</a>            </span>.get(key)
-<a href=#198 id=198 data-nosnippet>198</a>            .and_then(Value::as_str)
-<a href=#199 id=199 data-nosnippet>199</a>            .ok_or_else(|| candle_core::Error::msg(<span class="macro">format!</span>(<span class="string">"config needs `{key}` (a string)"</span>)))
+<a href=#164 id=164 data-nosnippet>164</a><span class="kw">impl </span>SimpleBackend <span class="kw">for </span>SharedMmap {
+<a href=#165 id=165 data-nosnippet>165</a>    <span class="kw">fn </span>get(
+<a href=#166 id=166 data-nosnippet>166</a>        <span class="kw-2">&amp;</span><span class="self">self</span>,
+<a href=#167 id=167 data-nosnippet>167</a>        s: Shape,
+<a href=#168 id=168 data-nosnippet>168</a>        name: <span class="kw-2">&amp;</span>str,
+<a href=#169 id=169 data-nosnippet>169</a>        h: candle_nn::Init,
+<a href=#170 id=170 data-nosnippet>170</a>        dtype: DType,
+<a href=#171 id=171 data-nosnippet>171</a>        dev: <span class="kw-2">&amp;</span>Device,
+<a href=#172 id=172 data-nosnippet>172</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;Tensor&gt; {
+<a href=#173 id=173 data-nosnippet>173</a>        SimpleBackend::get(<span class="self">self</span>.<span class="number">0</span>.as_ref(), s, name, h, dtype, dev)
+<a href=#174 id=174 data-nosnippet>174</a>    }
+<a href=#175 id=175 data-nosnippet>175</a>
+<a href=#176 id=176 data-nosnippet>176</a>    <span class="kw">fn </span>get_unchecked(<span class="kw-2">&amp;</span><span class="self">self</span>, name: <span class="kw-2">&amp;</span>str, dtype: DType, dev: <span class="kw-2">&amp;</span>Device) -&gt; <span class="prelude-ty">Result</span>&lt;Tensor&gt; {
+<a href=#177 id=177 data-nosnippet>177</a>        SimpleBackend::get_unchecked(<span class="self">self</span>.<span class="number">0</span>.as_ref(), name, dtype, dev)
+<a href=#178 id=178 data-nosnippet>178</a>    }
+<a href=#179 id=179 data-nosnippet>179</a>
+<a href=#180 id=180 data-nosnippet>180</a>    <span class="kw">fn </span>contains_tensor(<span class="kw-2">&amp;</span><span class="self">self</span>, name: <span class="kw-2">&amp;</span>str) -&gt; bool {
+<a href=#181 id=181 data-nosnippet>181</a>        SimpleBackend::contains_tensor(<span class="self">self</span>.<span class="number">0</span>.as_ref(), name)
+<a href=#182 id=182 data-nosnippet>182</a>    }
+<a href=#183 id=183 data-nosnippet>183</a>}
+<a href=#184 id=184 data-nosnippet>184</a>
+<a href=#185 id=185 data-nosnippet>185</a><span class="doccomment">/// Read only the safetensors JSON header from `path` (first `8 + header_len` bytes) and parse the
+<a href=#186 id=186 data-nosnippet>186</a>/// embedded bundle `config` without loading the weight payload into heap memory.
+<a href=#187 id=187 data-nosnippet>187</a></span><span class="kw">fn </span>read_bundle_config_from_header(path: <span class="kw-2">&amp;</span>Path) -&gt; <span class="prelude-ty">Result</span>&lt;Value&gt; {
+<a href=#188 id=188 data-nosnippet>188</a>    <span class="kw">const </span>MAX_HEADER_BYTES: usize = <span class="number">100 </span>* <span class="number">1024 </span>* <span class="number">1024</span>;
+<a href=#189 id=189 data-nosnippet>189</a>    <span class="kw">let </span><span class="kw-2">mut </span>file = std::fs::File::open(path)
+<a href=#190 id=190 data-nosnippet>190</a>        .map_err(|e| candle_core::Error::msg(<span class="macro">format!</span>(<span class="string">"{}: {e}"</span>, path.display())))<span class="question-mark">?</span>;
+<a href=#191 id=191 data-nosnippet>191</a>    <span class="kw">let </span><span class="kw-2">mut </span>len_buf = [<span class="number">0u8</span>; <span class="number">8</span>];
+<a href=#192 id=192 data-nosnippet>192</a>    file.read_exact(<span class="kw-2">&amp;mut </span>len_buf)
+<a href=#193 id=193 data-nosnippet>193</a>        .map_err(|e| candle_core::Error::msg(<span class="macro">format!</span>(<span class="string">"{}: {e}"</span>, path.display())))<span class="question-mark">?</span>;
+<a href=#194 id=194 data-nosnippet>194</a>    <span class="kw">let </span>header_len = u64::from_le_bytes(len_buf) <span class="kw">as </span>usize;
+<a href=#195 id=195 data-nosnippet>195</a>    <span class="kw">if </span>header_len == <span class="number">0 </span>|| header_len &gt; MAX_HEADER_BYTES {
+<a href=#196 id=196 data-nosnippet>196</a>        <span class="macro">bail!</span>(
+<a href=#197 id=197 data-nosnippet>197</a>            <span class="string">"{}: invalid safetensors header length ({header_len})"</span>,
+<a href=#198 id=198 data-nosnippet>198</a>            path.display()
+<a href=#199 id=199 data-nosnippet>199</a>        );
 <a href=#200 id=200 data-nosnippet>200</a>    }
-<a href=#201 id=201 data-nosnippet>201</a>
-<a href=#202 id=202 data-nosnippet>202</a>    <span class="kw">fn </span>dim_head(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="prelude-ty">Result</span>&lt;usize&gt; {
-<a href=#203 id=203 data-nosnippet>203</a>        <span class="kw">match </span><span class="self">self</span>.opt_usize(<span class="string">"dim_head"</span>)<span class="question-mark">? </span>{
-<a href=#204 id=204 data-nosnippet>204</a>            <span class="prelude-val">Some</span>(d) =&gt; <span class="prelude-val">Ok</span>(d),
-<a href=#205 id=205 data-nosnippet>205</a>            <span class="prelude-val">None </span>=&gt; <span class="prelude-val">Ok</span>(<span class="self">self</span>.usize(<span class="string">"dim"</span>)<span class="question-mark">? </span>/ <span class="self">self</span>.usize(<span class="string">"heads"</span>)<span class="question-mark">?</span>),
-<a href=#206 id=206 data-nosnippet>206</a>        }
-<a href=#207 id=207 data-nosnippet>207</a>    }
-<a href=#208 id=208 data-nosnippet>208</a>}
-<a href=#209 id=209 data-nosnippet>209</a>
-<a href=#210 id=210 data-nosnippet>210</a><span class="doccomment">/// The `AttentionConfig` for an `"mha"` config: `dim`, `heads`, `dim_head`, `causal`, `kv_heads`,
-<a href=#211 id=211 data-nosnippet>211</a>/// `rotary_dim`, `alibi`, `rel_pos`, `dim_context` and the x-transformers options under `xt`.
-<a href=#212 id=212 data-nosnippet>212</a></span><span class="kw">pub fn </span>attention_config(cfg: <span class="kw-2">&amp;</span>Value) -&gt; <span class="prelude-ty">Result</span>&lt;AttentionConfig&gt; {
-<a href=#213 id=213 data-nosnippet>213</a>    <span class="kw">let </span>c = LayerConfig(cfg);
-<a href=#214 id=214 data-nosnippet>214</a>    <span class="kw">let </span><span class="kw-2">mut </span>a = AttentionConfig::new(c.usize(<span class="string">"dim"</span>)<span class="question-mark">?</span>, c.usize(<span class="string">"heads"</span>)<span class="question-mark">?</span>, c.dim_head()<span class="question-mark">?</span>)
-<a href=#215 id=215 data-nosnippet>215</a>        .causal(c.bool(<span class="string">"causal"</span>)<span class="question-mark">?</span>);
-<a href=#216 id=216 data-nosnippet>216</a>    <span class="kw">if let </span><span class="prelude-val">Some</span>(kv) = c.opt_usize(<span class="string">"kv_heads"</span>)<span class="question-mark">? </span>{
-<a href=#217 id=217 data-nosnippet>217</a>        a = a.kv_heads(kv);
-<a href=#218 id=218 data-nosnippet>218</a>    }
-<a href=#219 id=219 data-nosnippet>219</a>    <span class="kw">if let </span><span class="prelude-val">Some</span>(r) = c.opt_usize(<span class="string">"rotary_dim"</span>)<span class="question-mark">? </span>{
-<a href=#220 id=220 data-nosnippet>220</a>        a = a.rotary_dim(r);
-<a href=#221 id=221 data-nosnippet>221</a>    }
-<a href=#222 id=222 data-nosnippet>222</a>    <span class="kw">if </span>c.bool(<span class="string">"alibi"</span>)<span class="question-mark">? </span>{
-<a href=#223 id=223 data-nosnippet>223</a>        a = a.alibi(<span class="bool-val">true</span>);
-<a href=#224 id=224 data-nosnippet>224</a>    }
-<a href=#225 id=225 data-nosnippet>225</a>    <span class="kw">if let </span><span class="prelude-val">Some</span>(dc) = c.opt_usize(<span class="string">"dim_context"</span>)<span class="question-mark">? </span>{
-<a href=#226 id=226 data-nosnippet>226</a>        a = a.dim_context(dc);
-<a href=#227 id=227 data-nosnippet>227</a>    }
-<a href=#228 id=228 data-nosnippet>228</a>    <span class="kw">if let </span><span class="prelude-val">Some</span>(rp) = cfg.get(<span class="string">"rel_pos"</span>).filter(|v| !v.is_null()) {
-<a href=#229 id=229 data-nosnippet>229</a>        <span class="kw">let </span>r = LayerConfig(rp);
-<a href=#230 id=230 data-nosnippet>230</a>        a = a.rel_pos(<span class="kw">match </span>r.str(<span class="string">"kind"</span>)<span class="question-mark">? </span>{
-<a href=#231 id=231 data-nosnippet>231</a>            <span class="string">"t5" </span>=&gt; RelPosBias::T5 {
-<a href=#232 id=232 data-nosnippet>232</a>                num_buckets: r.usize(<span class="string">"num_buckets"</span>)<span class="question-mark">?</span>,
-<a href=#233 id=233 data-nosnippet>233</a>                max_distance: r.usize(<span class="string">"max_distance"</span>)<span class="question-mark">?</span>,
-<a href=#234 id=234 data-nosnippet>234</a>            },
-<a href=#235 id=235 data-nosnippet>235</a>            <span class="string">"dynamic" </span>=&gt; RelPosBias::Dynamic {
-<a href=#236 id=236 data-nosnippet>236</a>                dim: r.usize(<span class="string">"dim"</span>)<span class="question-mark">?</span>,
-<a href=#237 id=237 data-nosnippet>237</a>                depth: r.usize(<span class="string">"depth"</span>)<span class="question-mark">?</span>,
-<a href=#238 id=238 data-nosnippet>238</a>                log_distance: r.bool(<span class="string">"log_distance"</span>)<span class="question-mark">?</span>,
-<a href=#239 id=239 data-nosnippet>239</a>                norm: r.bool(<span class="string">"norm"</span>)<span class="question-mark">?</span>,
-<a href=#240 id=240 data-nosnippet>240</a>            },
-<a href=#241 id=241 data-nosnippet>241</a>            other =&gt; <span class="macro">bail!</span>(<span class="string">"unknown rel_pos kind `{other}` (expected t5 or dynamic)"</span>),
-<a href=#242 id=242 data-nosnippet>242</a>        });
-<a href=#243 id=243 data-nosnippet>243</a>    }
-<a href=#244 id=244 data-nosnippet>244</a>    apply_xt_options(a, cfg.get(<span class="string">"xt"</span>))
-<a href=#245 id=245 data-nosnippet>245</a>}
-<a href=#246 id=246 data-nosnippet>246</a>
-<a href=#247 id=247 data-nosnippet>247</a><span class="doccomment">/// x-transformers `Attention` kwargs (the `xt` object) on top of `cfg`. Unknown keys are an
-<a href=#248 id=248 data-nosnippet>248</a>/// error, so a config can't silently build less than it asks for.
-<a href=#249 id=249 data-nosnippet>249</a></span><span class="kw">fn </span>apply_xt_options(<span class="kw-2">mut </span>cfg: AttentionConfig, xt: <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span>Value&gt;) -&gt; <span class="prelude-ty">Result</span>&lt;AttentionConfig&gt; {
-<a href=#250 id=250 data-nosnippet>250</a>    <span class="kw">let </span><span class="prelude-val">Some</span>(xt) = xt.and_then(Value::as_object) <span class="kw">else </span>{
-<a href=#251 id=251 data-nosnippet>251</a>        <span class="kw">return </span><span class="prelude-val">Ok</span>(cfg);
-<a href=#252 id=252 data-nosnippet>252</a>    };
-<a href=#253 id=253 data-nosnippet>253</a>    <span class="kw">let </span>num = |key: <span class="kw-2">&amp;</span>str| -&gt; <span class="prelude-ty">Result</span>&lt;f64&gt; {
-<a href=#254 id=254 data-nosnippet>254</a>        xt.get(key)
-<a href=#255 id=255 data-nosnippet>255</a>            .and_then(Value::as_f64)
-<a href=#256 id=256 data-nosnippet>256</a>            .ok_or_else(|| candle_core::Error::msg(<span class="macro">format!</span>(<span class="string">"xt.{key} must be a number"</span>)))
-<a href=#257 id=257 data-nosnippet>257</a>    };
-<a href=#258 id=258 data-nosnippet>258</a>    <span class="kw">let </span>int = |key: <span class="kw-2">&amp;</span>str| -&gt; <span class="prelude-ty">Result</span>&lt;usize&gt; {
-<a href=#259 id=259 data-nosnippet>259</a>        xt.get(key)
-<a href=#260 id=260 data-nosnippet>260</a>            .and_then(Value::as_u64)
-<a href=#261 id=261 data-nosnippet>261</a>            .map(|v| v <span class="kw">as </span>usize)
-<a href=#262 id=262 data-nosnippet>262</a>            .ok_or_else(|| candle_core::Error::msg(<span class="macro">format!</span>(<span class="string">"xt.{key} must be an integer"</span>)))
-<a href=#263 id=263 data-nosnippet>263</a>    };
-<a href=#264 id=264 data-nosnippet>264</a>    <span class="kw">let </span>flag = |key: <span class="kw-2">&amp;</span>str| -&gt; <span class="prelude-ty">Result</span>&lt;bool&gt; {
-<a href=#265 id=265 data-nosnippet>265</a>        xt.get(key)
-<a href=#266 id=266 data-nosnippet>266</a>            .and_then(Value::as_bool)
-<a href=#267 id=267 data-nosnippet>267</a>            .ok_or_else(|| candle_core::Error::msg(<span class="macro">format!</span>(<span class="string">"xt.{key} must be a bool"</span>)))
-<a href=#268 id=268 data-nosnippet>268</a>    };
-<a href=#269 id=269 data-nosnippet>269</a>    <span class="kw">for </span>key <span class="kw">in </span>xt.keys() {
-<a href=#270 id=270 data-nosnippet>270</a>        <span class="kw">let </span>k = key.as_str();
-<a href=#271 id=271 data-nosnippet>271</a>        cfg = <span class="kw">match </span>k {
-<a href=#272 id=272 data-nosnippet>272</a>            <span class="string">"qk_norm" </span>=&gt; cfg.qk_norm(flag(k)<span class="question-mark">?</span>),
-<a href=#273 id=273 data-nosnippet>273</a>            <span class="string">"qk_norm_groups" </span>=&gt; cfg.qk_norm_groups(int(k)<span class="question-mark">?</span>),
-<a href=#274 id=274 data-nosnippet>274</a>            <span class="string">"qk_norm_scale" </span>=&gt; cfg.qk_norm_scale(num(k)<span class="question-mark">?</span>),
-<a href=#275 id=275 data-nosnippet>275</a>            <span class="string">"qk_norm_dim_scale" </span>=&gt; cfg.qk_norm_dim_scale(flag(k)<span class="question-mark">?</span>),
-<a href=#276 id=276 data-nosnippet>276</a>            <span class="string">"num_mem_kv" </span>=&gt; cfg.num_mem_kv(int(k)<span class="question-mark">?</span>),
-<a href=#277 id=277 data-nosnippet>277</a>            <span class="string">"add_zero_kv" </span>=&gt; cfg.add_zero_kv(flag(k)<span class="question-mark">?</span>),
-<a href=#278 id=278 data-nosnippet>278</a>            <span class="string">"pre_talking_heads" </span>=&gt; cfg.pre_talking_heads(flag(k)<span class="question-mark">?</span>),
-<a href=#279 id=279 data-nosnippet>279</a>            <span class="string">"post_talking_heads" </span>=&gt; cfg.post_talking_heads(flag(k)<span class="question-mark">?</span>),
-<a href=#280 id=280 data-nosnippet>280</a>            <span class="string">"sparse_topk" </span>=&gt; cfg.sparse_topk(int(k)<span class="question-mark">?</span>),
-<a href=#281 id=281 data-nosnippet>281</a>            <span class="comment">// x-transformers splits this into a flag and a value; the flag alone means 50.
-<a href=#282 id=282 data-nosnippet>282</a>            </span><span class="string">"softclamp_logits" </span><span class="kw">if </span>flag(k)<span class="question-mark">? </span>=&gt; {
-<a href=#283 id=283 data-nosnippet>283</a>                cfg.logit_softclamp(<span class="kw">match </span>xt.get(<span class="string">"logit_softclamp_value"</span>) {
-<a href=#284 id=284 data-nosnippet>284</a>                    <span class="prelude-val">Some</span>(<span class="kw">_</span>) =&gt; num(<span class="string">"logit_softclamp_value"</span>)<span class="question-mark">?</span>,
-<a href=#285 id=285 data-nosnippet>285</a>                    <span class="prelude-val">None </span>=&gt; <span class="number">50.0</span>,
-<a href=#286 id=286 data-nosnippet>286</a>                })
-<a href=#287 id=287 data-nosnippet>287</a>            }
-<a href=#288 id=288 data-nosnippet>288</a>            <span class="string">"softclamp_logits" </span>| <span class="string">"logit_softclamp_value" </span>=&gt; cfg,
-<a href=#289 id=289 data-nosnippet>289</a>            <span class="string">"head_scale" </span>=&gt; cfg.head_scale(flag(k)<span class="question-mark">?</span>),
-<a href=#290 id=290 data-nosnippet>290</a>            <span class="string">"gate_values" </span>=&gt; cfg.gate_values(flag(k)<span class="question-mark">?</span>),
-<a href=#291 id=291 data-nosnippet>291</a>            <span class="string">"output_gate" </span>=&gt; cfg.output_gate(flag(k)<span class="question-mark">?</span>),
-<a href=#292 id=292 data-nosnippet>292</a>            <span class="string">"head_learned_sink" </span>=&gt; cfg.head_learned_sink(flag(k)<span class="question-mark">?</span>),
-<a href=#293 id=293 data-nosnippet>293</a>            <span class="comment">// Like softclamp: a flag plus a dimension.
-<a href=#294 id=294 data-nosnippet>294</a>            </span><span class="string">"use_latent_q" </span><span class="kw">if </span>flag(k)<span class="question-mark">? </span>=&gt; cfg.latent_q(int(<span class="string">"dim_latent_q"</span>)<span class="question-mark">?</span>),
-<a href=#295 id=295 data-nosnippet>295</a>            <span class="string">"use_latent_kv" </span><span class="kw">if </span>flag(k)<span class="question-mark">? </span>=&gt; cfg.latent_kv(int(<span class="string">"dim_latent_kv"</span>)<span class="question-mark">?</span>),
-<a href=#296 id=296 data-nosnippet>296</a>            <span class="string">"use_latent_q" </span>| <span class="string">"use_latent_kv" </span>| <span class="string">"dim_latent_q" </span>| <span class="string">"dim_latent_kv" </span>=&gt; cfg,
-<a href=#297 id=297 data-nosnippet>297</a>            <span class="string">"latent_rope_subheads" </span>=&gt; cfg.latent_rope_subheads(int(k)<span class="question-mark">?</span>),
-<a href=#298 id=298 data-nosnippet>298</a>            other =&gt; <span class="macro">bail!</span>(<span class="string">"x-transformers option `{other}` is not supported"</span>),
-<a href=#299 id=299 data-nosnippet>299</a>        };
-<a href=#300 id=300 data-nosnippet>300</a>    }
-<a href=#301 id=301 data-nosnippet>301</a>    <span class="prelude-val">Ok</span>(cfg)
-<a href=#302 id=302 data-nosnippet>302</a>}
+<a href=#201 id=201 data-nosnippet>201</a>    <span class="kw">let </span><span class="kw-2">mut </span>header_bytes = <span class="macro">vec!</span>[<span class="number">0u8</span>; header_len];
+<a href=#202 id=202 data-nosnippet>202</a>    file.read_exact(<span class="kw-2">&amp;mut </span>header_bytes)
+<a href=#203 id=203 data-nosnippet>203</a>        .map_err(|e| candle_core::Error::msg(<span class="macro">format!</span>(<span class="string">"{}: {e}"</span>, path.display())))<span class="question-mark">?</span>;
+<a href=#204 id=204 data-nosnippet>204</a>    <span class="kw">let </span>header: Value = serde_json::from_slice(<span class="kw-2">&amp;</span>header_bytes).map_err(|e| {
+<a href=#205 id=205 data-nosnippet>205</a>        candle_core::Error::msg(<span class="macro">format!</span>(
+<a href=#206 id=206 data-nosnippet>206</a>            <span class="string">"{}: invalid safetensors header: {e}"</span>,
+<a href=#207 id=207 data-nosnippet>207</a>            path.display()
+<a href=#208 id=208 data-nosnippet>208</a>        ))
+<a href=#209 id=209 data-nosnippet>209</a>    })<span class="question-mark">?</span>;
+<a href=#210 id=210 data-nosnippet>210</a>    <span class="kw">let </span><span class="prelude-val">Some</span>(config_str) = header
+<a href=#211 id=211 data-nosnippet>211</a>        .get(<span class="string">"__metadata__"</span>)
+<a href=#212 id=212 data-nosnippet>212</a>        .and_then(|m| m.get(<span class="string">"config"</span>))
+<a href=#213 id=213 data-nosnippet>213</a>        .and_then(Value::as_str)
+<a href=#214 id=214 data-nosnippet>214</a>    <span class="kw">else </span>{
+<a href=#215 id=215 data-nosnippet>215</a>        <span class="macro">bail!</span>(<span class="string">"no `config` in the safetensors metadata (write bundles with save_bundle)"</span>);
+<a href=#216 id=216 data-nosnippet>216</a>    };
+<a href=#217 id=217 data-nosnippet>217</a>    serde_json::from_str(config_str)
+<a href=#218 id=218 data-nosnippet>218</a>        .map_err(|e| candle_core::Error::msg(<span class="macro">format!</span>(<span class="string">"bundle config is not JSON: {e}"</span>)))
+<a href=#219 id=219 data-nosnippet>219</a>}
+<a href=#220 id=220 data-nosnippet>220</a>
+<a href=#221 id=221 data-nosnippet>221</a><span class="doccomment">/// Memory-mapped bundle for zero-copy, lazy tensor loading.
+<a href=#222 id=222 data-nosnippet>222</a>///
+<a href=#223 id=223 data-nosnippet>223</a>/// Unlike [`Bundle::load`], [`MmapBundle::open`] reads only the safetensors metadata header and
+<a href=#224 id=224 data-nosnippet>224</a>/// maps the file into virtual memory, loading individual tensors onto `device` only when requested.
+<a href=#225 id=225 data-nosnippet>225</a></span><span class="attr">#[derive(Clone)]
+<a href=#226 id=226 data-nosnippet>226</a></span><span class="kw">pub struct </span>MmapBundle {
+<a href=#227 id=227 data-nosnippet>227</a>    config: Value,
+<a href=#228 id=228 data-nosnippet>228</a>    mmap: Arc&lt;candle_core::safetensors::MmapedSafetensors&gt;,
+<a href=#229 id=229 data-nosnippet>229</a>    device: Device,
+<a href=#230 id=230 data-nosnippet>230</a>}
+<a href=#231 id=231 data-nosnippet>231</a>
+<a href=#232 id=232 data-nosnippet>232</a><span class="kw">impl </span>std::fmt::Debug <span class="kw">for </span>MmapBundle {
+<a href=#233 id=233 data-nosnippet>233</a>    <span class="kw">fn </span>fmt(<span class="kw-2">&amp;</span><span class="self">self</span>, f: <span class="kw-2">&amp;mut </span>std::fmt::Formatter&lt;<span class="lifetime">'_</span>&gt;) -&gt; std::fmt::Result {
+<a href=#234 id=234 data-nosnippet>234</a>        f.debug_struct(<span class="string">"MmapBundle"</span>)
+<a href=#235 id=235 data-nosnippet>235</a>            .field(<span class="string">"config"</span>, <span class="kw-2">&amp;</span><span class="self">self</span>.config)
+<a href=#236 id=236 data-nosnippet>236</a>            .field(<span class="string">"device"</span>, <span class="kw-2">&amp;</span><span class="self">self</span>.device)
+<a href=#237 id=237 data-nosnippet>237</a>            .finish_non_exhaustive()
+<a href=#238 id=238 data-nosnippet>238</a>    }
+<a href=#239 id=239 data-nosnippet>239</a>}
+<a href=#240 id=240 data-nosnippet>240</a>
+<a href=#241 id=241 data-nosnippet>241</a><span class="kw">impl </span>MmapBundle {
+<a href=#242 id=242 data-nosnippet>242</a>    <span class="doccomment">/// Open a bundle via `mmap`, reading only its header for the config.
+<a href=#243 id=243 data-nosnippet>243</a>    ///
+<a href=#244 id=244 data-nosnippet>244</a>    /// # Safety
+<a href=#245 id=245 data-nosnippet>245</a>    ///
+<a href=#246 id=246 data-nosnippet>246</a>    /// Inherited from `memmap2::MmapOptions::map`: the underlying file must not be truncated or
+<a href=#247 id=247 data-nosnippet>247</a>    /// modified concurrently while the [`MmapBundle`] (or any [`VarBuilder`] created from it) is
+<a href=#248 id=248 data-nosnippet>248</a>    /// alive.
+<a href=#249 id=249 data-nosnippet>249</a>    </span><span class="kw">pub unsafe fn </span>open(path: <span class="kw">impl </span>AsRef&lt;Path&gt;, device: <span class="kw-2">&amp;</span>Device) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="self">Self</span>&gt; {
+<a href=#250 id=250 data-nosnippet>250</a>        <span class="kw">let </span>path = path.as_ref();
+<a href=#251 id=251 data-nosnippet>251</a>        <span class="kw">let </span>config = read_bundle_config_from_header(path)<span class="question-mark">?</span>;
+<a href=#252 id=252 data-nosnippet>252</a>        <span class="comment">// SAFETY: Caller upholds the mmap file-immutability contract documented above.
+<a href=#253 id=253 data-nosnippet>253</a>        </span><span class="kw">let </span>mmap = <span class="kw">unsafe </span>{ candle_core::safetensors::MmapedSafetensors::new(path)<span class="question-mark">? </span>};
+<a href=#254 id=254 data-nosnippet>254</a>        <span class="prelude-val">Ok</span>(<span class="self">Self </span>{
+<a href=#255 id=255 data-nosnippet>255</a>            config,
+<a href=#256 id=256 data-nosnippet>256</a>            mmap: Arc::new(mmap),
+<a href=#257 id=257 data-nosnippet>257</a>            device: device.clone(),
+<a href=#258 id=258 data-nosnippet>258</a>        })
+<a href=#259 id=259 data-nosnippet>259</a>    }
+<a href=#260 id=260 data-nosnippet>260</a>
+<a href=#261 id=261 data-nosnippet>261</a>    <span class="doccomment">/// The JSON config stored with the weights.
+<a href=#262 id=262 data-nosnippet>262</a>    </span><span class="kw">pub fn </span>config(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="kw-2">&amp;</span>Value {
+<a href=#263 id=263 data-nosnippet>263</a>        <span class="kw-2">&amp;</span><span class="self">self</span>.config
+<a href=#264 id=264 data-nosnippet>264</a>    }
+<a href=#265 id=265 data-nosnippet>265</a>
+<a href=#266 id=266 data-nosnippet>266</a>    <span class="doccomment">/// Lazily load a single extra (non-weight) tensor onto the bundle's device.
+<a href=#267 id=267 data-nosnippet>267</a>    </span><span class="kw">pub fn </span>tensor(<span class="kw-2">&amp;</span><span class="self">self</span>, name: <span class="kw-2">&amp;</span>str) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="prelude-ty">Option</span>&lt;Tensor&gt;&gt; {
+<a href=#268 id=268 data-nosnippet>268</a>        <span class="kw">if </span>!<span class="self">self</span>.mmap.contains_tensor(name) {
+<a href=#269 id=269 data-nosnippet>269</a>            <span class="kw">return </span><span class="prelude-val">Ok</span>(<span class="prelude-val">None</span>);
+<a href=#270 id=270 data-nosnippet>270</a>        }
+<a href=#271 id=271 data-nosnippet>271</a>        <span class="self">self</span>.mmap.load(name, <span class="kw-2">&amp;</span><span class="self">self</span>.device).map(<span class="prelude-val">Some</span>)
+<a href=#272 id=272 data-nosnippet>272</a>    }
+<a href=#273 id=273 data-nosnippet>273</a>
+<a href=#274 id=274 data-nosnippet>274</a>    <span class="doccomment">/// A lazy, memory-mapped `VarBuilder` over the weights (`model.` prefix), converting tensors
+<a href=#275 id=275 data-nosnippet>275</a>    /// to `dtype` on demand.
+<a href=#276 id=276 data-nosnippet>276</a>    </span><span class="kw">pub fn </span>var_builder(<span class="kw-2">&amp;</span><span class="self">self</span>, dtype: DType) -&gt; VarBuilder&lt;<span class="lifetime">'static</span>&gt; {
+<a href=#277 id=277 data-nosnippet>277</a>        <span class="kw">let </span>backend: Box&lt;<span class="kw">dyn </span>SimpleBackend&gt; = Box::new(SharedMmap(Arc::clone(<span class="kw-2">&amp;</span><span class="self">self</span>.mmap)));
+<a href=#278 id=278 data-nosnippet>278</a>        VarBuilder::from_backend(backend, dtype, <span class="self">self</span>.device.clone()).pp(<span class="string">"model"</span>)
+<a href=#279 id=279 data-nosnippet>279</a>    }
+<a href=#280 id=280 data-nosnippet>280</a>
+<a href=#281 id=281 data-nosnippet>281</a>    <span class="doccomment">/// Build the layer when the whole bundle is one layer, in f32.
+<a href=#282 id=282 data-nosnippet>282</a>    </span><span class="kw">pub fn </span>self_attention(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="prelude-ty">Result</span>&lt;DynSelfAttention&gt; {
+<a href=#283 id=283 data-nosnippet>283</a>        <span class="self">self</span>.self_attention_with_dtype(DType::F32)
+<a href=#284 id=284 data-nosnippet>284</a>    }
+<a href=#285 id=285 data-nosnippet>285</a>
+<a href=#286 id=286 data-nosnippet>286</a>    <span class="doccomment">/// Build the layer when the whole bundle is one layer, casting weights to `dtype`.
+<a href=#287 id=287 data-nosnippet>287</a>    </span><span class="kw">pub fn </span>self_attention_with_dtype(<span class="kw-2">&amp;</span><span class="self">self</span>, dtype: DType) -&gt; <span class="prelude-ty">Result</span>&lt;DynSelfAttention&gt; {
+<a href=#288 id=288 data-nosnippet>288</a>        build_self_attention(<span class="kw-2">&amp;</span><span class="self">self</span>.config, <span class="self">self</span>.var_builder(dtype))
+<a href=#289 id=289 data-nosnippet>289</a>    }
+<a href=#290 id=290 data-nosnippet>290</a>}
+<a href=#291 id=291 data-nosnippet>291</a>
+<a href=#292 id=292 data-nosnippet>292</a><span class="doccomment">/// Typed access to a layer config, with errors that name the missing key.
+<a href=#293 id=293 data-nosnippet>293</a></span><span class="attr">#[derive(Debug, Clone, Copy)]
+<a href=#294 id=294 data-nosnippet>294</a></span><span class="kw">pub struct </span>LayerConfig&lt;<span class="lifetime">'a</span>&gt;(<span class="kw">pub </span><span class="kw-2">&amp;</span><span class="lifetime">'a </span>Value);
+<a href=#295 id=295 data-nosnippet>295</a>
+<a href=#296 id=296 data-nosnippet>296</a><span class="kw">impl </span>LayerConfig&lt;<span class="lifetime">'_</span>&gt; {
+<a href=#297 id=297 data-nosnippet>297</a>    <span class="kw">pub fn </span>module(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="kw-2">&amp;</span>str&gt; {
+<a href=#298 id=298 data-nosnippet>298</a>        <span class="self">self</span>.<span class="number">0
+<a href=#299 id=299 data-nosnippet>299</a>            </span>.get(<span class="string">"module"</span>)
+<a href=#300 id=300 data-nosnippet>300</a>            .and_then(Value::as_str)
+<a href=#301 id=301 data-nosnippet>301</a>            .ok_or_else(|| candle_core::Error::msg(<span class="string">"config has no `module`"</span>))
+<a href=#302 id=302 data-nosnippet>302</a>    }
 <a href=#303 id=303 data-nosnippet>303</a>
-<a href=#304 id=304 data-nosnippet>304</a><span class="doccomment">/// The `LshConfig` for a `"reformer"` config.
-<a href=#305 id=305 data-nosnippet>305</a></span><span class="kw">pub fn </span>lsh_config(cfg: <span class="kw-2">&amp;</span>Value) -&gt; <span class="prelude-ty">Result</span>&lt;LshConfig&gt; {
-<a href=#306 id=306 data-nosnippet>306</a>    <span class="kw">let </span>c = LayerConfig(cfg);
-<a href=#307 id=307 data-nosnippet>307</a>    <span class="kw">let </span><span class="kw-2">mut </span>l = LshConfig::new(c.usize(<span class="string">"dim"</span>)<span class="question-mark">?</span>, c.usize(<span class="string">"heads"</span>)<span class="question-mark">?</span>, c.dim_head()<span class="question-mark">?</span>);
-<a href=#308 id=308 data-nosnippet>308</a>    l.bucket_size = c.usize(<span class="string">"bucket_size"</span>)<span class="question-mark">?</span>;
-<a href=#309 id=309 data-nosnippet>309</a>    l.n_hashes = c.usize(<span class="string">"n_hashes"</span>)<span class="question-mark">?</span>;
-<a href=#310 id=310 data-nosnippet>310</a>    l.causal = c.bool(<span class="string">"causal"</span>)<span class="question-mark">?</span>;
-<a href=#311 id=311 data-nosnippet>311</a>    l.random_rotations_per_head = c.bool(<span class="string">"rotations_per_head"</span>)<span class="question-mark">?</span>;
-<a href=#312 id=312 data-nosnippet>312</a>    l.attend_across_buckets = c.bool(<span class="string">"attend_across_buckets"</span>)<span class="question-mark">?</span>;
-<a href=#313 id=313 data-nosnippet>313</a>    l.num_mem_kv = c.opt_usize(<span class="string">"num_mem_kv"</span>)<span class="question-mark">?</span>.unwrap_or(<span class="number">0</span>);
-<a href=#314 id=314 data-nosnippet>314</a>    l.one_value_head = c.bool(<span class="string">"one_value_head"</span>)<span class="question-mark">?</span>;
-<a href=#315 id=315 data-nosnippet>315</a>    l.use_full_attn = c.bool(<span class="string">"use_full_attn"</span>)<span class="question-mark">?</span>;
-<a href=#316 id=316 data-nosnippet>316</a>    l.rotary = c.bool(<span class="string">"rotary"</span>)<span class="question-mark">?</span>;
-<a href=#317 id=317 data-nosnippet>317</a>    <span class="prelude-val">Ok</span>(l)
-<a href=#318 id=318 data-nosnippet>318</a>}
-<a href=#319 id=319 data-nosnippet>319</a>
-<a href=#320 id=320 data-nosnippet>320</a><span class="kw">fn </span>flash_norm(c: <span class="kw-2">&amp;</span>LayerConfig) -&gt; <span class="prelude-ty">Result</span>&lt;FlashNorm&gt; {
-<a href=#321 id=321 data-nosnippet>321</a>    <span class="prelude-val">Ok</span>(<span class="kw">match </span>c.str(<span class="string">"norm"</span>)<span class="question-mark">? </span>{
-<a href=#322 id=322 data-nosnippet>322</a>        <span class="string">"layer" </span>=&gt; FlashNorm::LayerNorm,
-<a href=#323 id=323 data-nosnippet>323</a>        <span class="string">"scale" </span>=&gt; FlashNorm::ScaleNorm,
-<a href=#324 id=324 data-nosnippet>324</a>        other =&gt; <span class="macro">bail!</span>(<span class="string">"unknown norm `{other}` (expected layer or scale)"</span>),
-<a href=#325 id=325 data-nosnippet>325</a>    })
-<a href=#326 id=326 data-nosnippet>326</a>}
+<a href=#304 id=304 data-nosnippet>304</a>    <span class="kw">pub fn </span>usize(<span class="kw-2">&amp;</span><span class="self">self</span>, key: <span class="kw-2">&amp;</span>str) -&gt; <span class="prelude-ty">Result</span>&lt;usize&gt; {
+<a href=#305 id=305 data-nosnippet>305</a>        <span class="self">self</span>.opt_usize(key)<span class="question-mark">?
+<a href=#306 id=306 data-nosnippet>306</a>            </span>.ok_or_else(|| candle_core::Error::msg(<span class="macro">format!</span>(<span class="string">"config needs `{key}` (an integer)"</span>)))
+<a href=#307 id=307 data-nosnippet>307</a>    }
+<a href=#308 id=308 data-nosnippet>308</a>
+<a href=#309 id=309 data-nosnippet>309</a>    <span class="kw">pub fn </span>opt_usize(<span class="kw-2">&amp;</span><span class="self">self</span>, key: <span class="kw-2">&amp;</span>str) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="prelude-ty">Option</span>&lt;usize&gt;&gt; {
+<a href=#310 id=310 data-nosnippet>310</a>        <span class="kw">match </span><span class="self">self</span>.<span class="number">0</span>.get(key) {
+<a href=#311 id=311 data-nosnippet>311</a>            <span class="prelude-val">None </span>| <span class="prelude-val">Some</span>(Value::Null) =&gt; <span class="prelude-val">Ok</span>(<span class="prelude-val">None</span>),
+<a href=#312 id=312 data-nosnippet>312</a>            <span class="prelude-val">Some</span>(v) =&gt; v.as_u64().map(|v| <span class="prelude-val">Some</span>(v <span class="kw">as </span>usize)).ok_or_else(|| {
+<a href=#313 id=313 data-nosnippet>313</a>                candle_core::Error::msg(<span class="macro">format!</span>(<span class="string">"config `{key}` must be an integer"</span>))
+<a href=#314 id=314 data-nosnippet>314</a>            }),
+<a href=#315 id=315 data-nosnippet>315</a>        }
+<a href=#316 id=316 data-nosnippet>316</a>    }
+<a href=#317 id=317 data-nosnippet>317</a>
+<a href=#318 id=318 data-nosnippet>318</a>    <span class="doccomment">/// Missing or `null` means `false`.
+<a href=#319 id=319 data-nosnippet>319</a>    </span><span class="kw">pub fn </span>bool(<span class="kw-2">&amp;</span><span class="self">self</span>, key: <span class="kw-2">&amp;</span>str) -&gt; <span class="prelude-ty">Result</span>&lt;bool&gt; {
+<a href=#320 id=320 data-nosnippet>320</a>        <span class="kw">match </span><span class="self">self</span>.<span class="number">0</span>.get(key) {
+<a href=#321 id=321 data-nosnippet>321</a>            <span class="prelude-val">None </span>| <span class="prelude-val">Some</span>(Value::Null) =&gt; <span class="prelude-val">Ok</span>(<span class="bool-val">false</span>),
+<a href=#322 id=322 data-nosnippet>322</a>            <span class="prelude-val">Some</span>(v) =&gt; v
+<a href=#323 id=323 data-nosnippet>323</a>                .as_bool()
+<a href=#324 id=324 data-nosnippet>324</a>                .ok_or_else(|| candle_core::Error::msg(<span class="macro">format!</span>(<span class="string">"config `{key}` must be a bool"</span>))),
+<a href=#325 id=325 data-nosnippet>325</a>        }
+<a href=#326 id=326 data-nosnippet>326</a>    }
 <a href=#327 id=327 data-nosnippet>327</a>
-<a href=#328 id=328 data-nosnippet>328</a><span class="doccomment">/// Infini-attention over consecutive segments of `segment_len`, from an empty memory, as the
-<a href=#329 id=329 data-nosnippet>329</a>/// PyTorch side's `forward` runs it.
-<a href=#330 id=330 data-nosnippet>330</a></span><span class="kw">struct </span>Segmented {
-<a href=#331 id=331 data-nosnippet>331</a>    attn: InfiniAttention,
-<a href=#332 id=332 data-nosnippet>332</a>    segment_len: usize,
-<a href=#333 id=333 data-nosnippet>333</a>}
+<a href=#328 id=328 data-nosnippet>328</a>    <span class="kw">pub fn </span>bool_or(<span class="kw-2">&amp;</span><span class="self">self</span>, key: <span class="kw-2">&amp;</span>str, default: bool) -&gt; <span class="prelude-ty">Result</span>&lt;bool&gt; {
+<a href=#329 id=329 data-nosnippet>329</a>        <span class="kw">match </span><span class="self">self</span>.<span class="number">0</span>.get(key) {
+<a href=#330 id=330 data-nosnippet>330</a>            <span class="prelude-val">None </span>| <span class="prelude-val">Some</span>(Value::Null) =&gt; <span class="prelude-val">Ok</span>(default),
+<a href=#331 id=331 data-nosnippet>331</a>            <span class="prelude-val">Some</span>(<span class="kw">_</span>) =&gt; <span class="self">self</span>.bool(key),
+<a href=#332 id=332 data-nosnippet>332</a>        }
+<a href=#333 id=333 data-nosnippet>333</a>    }
 <a href=#334 id=334 data-nosnippet>334</a>
-<a href=#335 id=335 data-nosnippet>335</a><span class="kw">impl </span>SelfAttention <span class="kw">for </span>Segmented {
-<a href=#336 id=336 data-nosnippet>336</a>    <span class="kw">fn </span>forward(<span class="kw-2">&amp;</span><span class="self">self</span>, x: <span class="kw-2">&amp;</span>Tensor, mask: <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span>Tensor&gt;) -&gt; <span class="prelude-ty">Result</span>&lt;Tensor&gt; {
-<a href=#337 id=337 data-nosnippet>337</a>        <span class="kw">if </span>mask.is_some() {
-<a href=#338 id=338 data-nosnippet>338</a>            <span class="macro">bail!</span>(<span class="string">"masking is not supported for Infini-attention"</span>);
-<a href=#339 id=339 data-nosnippet>339</a>        }
-<a href=#340 id=340 data-nosnippet>340</a>        <span class="prelude-val">Ok</span>(<span class="self">self</span>.attn.forward_segments(x, <span class="self">self</span>.segment_len, <span class="prelude-val">None</span>)<span class="question-mark">?</span>.<span class="number">0</span>)
-<a href=#341 id=341 data-nosnippet>341</a>    }
-<a href=#342 id=342 data-nosnippet>342</a>}
-<a href=#343 id=343 data-nosnippet>343</a>
-<a href=#344 id=344 data-nosnippet>344</a><span class="doccomment">/// Build the Rust layer for a sequence-module config (one of [`SELF_ATTENTION_MODULES`]) from the
-<a href=#345 id=345 data-nosnippet>345</a>/// weights under `vb`. It computes what `attention_rs_bridge.SelfAttention(config)` computes in
-<a href=#346 id=346 data-nosnippet>346</a>/// PyTorch.
-<a href=#347 id=347 data-nosnippet>347</a>///
-<a href=#348 id=348 data-nosnippet>348</a>/// Notes on a few modules:
-<a href=#349 id=349 data-nosnippet>349</a>/// * `performer`: causal key stabilisation follows performer-pytorch (`"causal_key_stabilizer":
-<a href=#350 id=350 data-nosnippet>350</a>///   "per_sequence"`, the default here) unless the config says `"none"`.
-<a href=#351 id=351 data-nosnippet>351</a>/// * `reformer`: the LSH rotations come from a fixed seed; PyTorch draws new ones on every call.
-<a href=#352 id=352 data-nosnippet>352</a>/// * `infini`: runs segments of `segment_len` (default: the whole input as one segment).
-<a href=#353 id=353 data-nosnippet>353</a>/// * `sinkhorn`, `routing`: `n` is the sequence length the module was built for.
-<a href=#354 id=354 data-nosnippet>354</a></span><span class="kw">pub fn </span>build_self_attention(cfg: <span class="kw-2">&amp;</span>Value, vb: VarBuilder) -&gt; <span class="prelude-ty">Result</span>&lt;DynSelfAttention&gt; {
-<a href=#355 id=355 data-nosnippet>355</a>    <span class="kw">let </span>c = LayerConfig(cfg);
-<a href=#356 id=356 data-nosnippet>356</a>    <span class="kw">let </span>module = c.module()<span class="question-mark">?</span>;
-<a href=#357 id=357 data-nosnippet>357</a>    <span class="kw">let </span>dim = c.usize(<span class="string">"dim"</span>)<span class="question-mark">?</span>;
-<a href=#358 id=358 data-nosnippet>358</a>    <span class="comment">// GAU and FLASH are single-headed and take no `heads`.
-<a href=#359 id=359 data-nosnippet>359</a>    </span><span class="kw">let </span>heads = <span class="kw">if </span><span class="macro">matches!</span>(module, <span class="string">"gau" </span>| <span class="string">"flash"</span>) {
-<a href=#360 id=360 data-nosnippet>360</a>        <span class="number">1
-<a href=#361 id=361 data-nosnippet>361</a>    </span>} <span class="kw">else </span>{
-<a href=#362 id=362 data-nosnippet>362</a>        c.usize(<span class="string">"heads"</span>)<span class="question-mark">?
-<a href=#363 id=363 data-nosnippet>363</a>    </span>};
-<a href=#364 id=364 data-nosnippet>364</a>    <span class="kw">let </span>causal = c.bool(<span class="string">"causal"</span>)<span class="question-mark">?</span>;
-<a href=#365 id=365 data-nosnippet>365</a>    <span class="prelude-val">Ok</span>(<span class="kw">match </span>module {
-<a href=#366 id=366 data-nosnippet>366</a>        <span class="string">"mha" </span>=&gt; {
-<a href=#367 id=367 data-nosnippet>367</a>            <span class="kw">if </span>c.opt_usize(<span class="string">"dim_context"</span>)<span class="question-mark">?</span>.is_some() {
-<a href=#368 id=368 data-nosnippet>368</a>                <span class="macro">bail!</span>(
-<a href=#369 id=369 data-nosnippet>369</a>                    <span class="string">"`dim_context` makes this cross-attention: build `Attention` from `attention_config`"
-<a href=#370 id=370 data-nosnippet>370</a>                </span>);
-<a href=#371 id=371 data-nosnippet>371</a>            }
-<a href=#372 id=372 data-nosnippet>372</a>            Box::new(Attention::new(attention_config(cfg)<span class="question-mark">?</span>, vb)<span class="question-mark">?</span>)
-<a href=#373 id=373 data-nosnippet>373</a>        }
-<a href=#374 id=374 data-nosnippet>374</a>        <span class="string">"memory_efficient" </span>=&gt; Box::new(MemoryEfficientAttention::new(
-<a href=#375 id=375 data-nosnippet>375</a>            dim,
-<a href=#376 id=376 data-nosnippet>376</a>            heads,
-<a href=#377 id=377 data-nosnippet>377</a>            c.dim_head()<span class="question-mark">?</span>,
-<a href=#378 id=378 data-nosnippet>378</a>            causal,
-<a href=#379 id=379 data-nosnippet>379</a>            c.usize(<span class="string">"q_bucket_size"</span>)<span class="question-mark">?</span>,
-<a href=#380 id=380 data-nosnippet>380</a>            c.usize(<span class="string">"k_bucket_size"</span>)<span class="question-mark">?</span>,
-<a href=#381 id=381 data-nosnippet>381</a>            vb,
-<a href=#382 id=382 data-nosnippet>382</a>        )<span class="question-mark">?</span>),
-<a href=#383 id=383 data-nosnippet>383</a>        <span class="string">"linear" </span>=&gt; Box::new(LinearAttention::new(dim, heads, c.dim_head()<span class="question-mark">?</span>, causal, vb)<span class="question-mark">?</span>),
-<a href=#384 id=384 data-nosnippet>384</a>        <span class="string">"performer" </span>=&gt; {
-<a href=#385 id=385 data-nosnippet>385</a>            <span class="kw">let </span><span class="kw-2">mut </span>p = PerformerAttention::new(
-<a href=#386 id=386 data-nosnippet>386</a>                dim,
-<a href=#387 id=387 data-nosnippet>387</a>                heads,
-<a href=#388 id=388 data-nosnippet>388</a>                c.dim_head()<span class="question-mark">?</span>,
-<a href=#389 id=389 data-nosnippet>389</a>                c.opt_usize(<span class="string">"nb_features"</span>)<span class="question-mark">?</span>,
-<a href=#390 id=390 data-nosnippet>390</a>                causal,
-<a href=#391 id=391 data-nosnippet>391</a>                vb,
-<a href=#392 id=392 data-nosnippet>392</a>            )<span class="question-mark">?</span>;
-<a href=#393 id=393 data-nosnippet>393</a>            <span class="kw">let </span>stabilizer = <span class="kw">match </span>cfg.get(<span class="string">"causal_key_stabilizer"</span>).and_then(Value::as_str) {
-<a href=#394 id=394 data-nosnippet>394</a>                <span class="prelude-val">None </span>| <span class="prelude-val">Some</span>(<span class="string">"per_sequence"</span>) =&gt; Stabilizer::PerSequence,
-<a href=#395 id=395 data-nosnippet>395</a>                <span class="prelude-val">Some</span>(<span class="string">"none"</span>) =&gt; Stabilizer::None,
-<a href=#396 id=396 data-nosnippet>396</a>                <span class="prelude-val">Some</span>(other) =&gt; <span class="macro">bail!</span>(<span class="string">"unknown causal_key_stabilizer `{other}`"</span>),
-<a href=#397 id=397 data-nosnippet>397</a>            };
-<a href=#398 id=398 data-nosnippet>398</a>            p.fast_attention_mut().set_causal_key_stabilizer(stabilizer);
-<a href=#399 id=399 data-nosnippet>399</a>            Box::new(p)
-<a href=#400 id=400 data-nosnippet>400</a>        }
-<a href=#401 id=401 data-nosnippet>401</a>        <span class="string">"linformer" </span>=&gt; Box::new(LinformerAttention::new(
-<a href=#402 id=402 data-nosnippet>402</a>            dim,
-<a href=#403 id=403 data-nosnippet>403</a>            c.usize(<span class="string">"seq_len"</span>)<span class="question-mark">?</span>,
-<a href=#404 id=404 data-nosnippet>404</a>            c.usize(<span class="string">"k"</span>)<span class="question-mark">?</span>,
-<a href=#405 id=405 data-nosnippet>405</a>            heads,
-<a href=#406 id=406 data-nosnippet>406</a>            c.dim_head()<span class="question-mark">?</span>,
-<a href=#407 id=407 data-nosnippet>407</a>            c.bool(<span class="string">"share_kv"</span>)<span class="question-mark">?</span>,
-<a href=#408 id=408 data-nosnippet>408</a>            vb,
-<a href=#409 id=409 data-nosnippet>409</a>        )<span class="question-mark">?</span>),
-<a href=#410 id=410 data-nosnippet>410</a>        <span class="string">"nystrom" </span>=&gt; Box::new(NystromAttention::new(
-<a href=#411 id=411 data-nosnippet>411</a>            dim,
-<a href=#412 id=412 data-nosnippet>412</a>            heads,
-<a href=#413 id=413 data-nosnippet>413</a>            c.dim_head()<span class="question-mark">?</span>,
-<a href=#414 id=414 data-nosnippet>414</a>            c.usize(<span class="string">"num_landmarks"</span>)<span class="question-mark">?</span>,
-<a href=#415 id=415 data-nosnippet>415</a>            c.usize(<span class="string">"pinv_iterations"</span>)<span class="question-mark">?</span>,
-<a href=#416 id=416 data-nosnippet>416</a>            c.bool(<span class="string">"residual"</span>)<span class="question-mark">?</span>,
-<a href=#417 id=417 data-nosnippet>417</a>            c.usize(<span class="string">"residual_conv_kernel"</span>)<span class="question-mark">?</span>,
-<a href=#418 id=418 data-nosnippet>418</a>            vb,
-<a href=#419 id=419 data-nosnippet>419</a>        )<span class="question-mark">?</span>),
-<a href=#420 id=420 data-nosnippet>420</a>        <span class="string">"local_mha" </span>=&gt; {
-<a href=#421 id=421 data-nosnippet>421</a>            <span class="kw">let </span>local = LocalAttentionConfig::new(c.usize(<span class="string">"window_size"</span>)<span class="question-mark">?</span>, causal)
-<a href=#422 id=422 data-nosnippet>422</a>                .exact_windowsize(c.bool(<span class="string">"exact_windowsize"</span>)<span class="question-mark">?</span>);
-<a href=#423 id=423 data-nosnippet>423</a>            Box::new(LocalMHA::new(dim, heads, c.dim_head()<span class="question-mark">?</span>, local, <span class="bool-val">true</span>, vb)<span class="question-mark">?</span>)
-<a href=#424 id=424 data-nosnippet>424</a>        }
-<a href=#425 id=425 data-nosnippet>425</a>        <span class="string">"fastformer" </span>=&gt; Box::new(Fastformer::new(
-<a href=#426 id=426 data-nosnippet>426</a>            dim,
-<a href=#427 id=427 data-nosnippet>427</a>            heads,
-<a href=#428 id=428 data-nosnippet>428</a>            c.dim_head()<span class="question-mark">?</span>,
-<a href=#429 id=429 data-nosnippet>429</a>            c.bool(<span class="string">"rotary"</span>)<span class="question-mark">?</span>,
-<a href=#430 id=430 data-nosnippet>430</a>            vb,
-<a href=#431 id=431 data-nosnippet>431</a>        )<span class="question-mark">?</span>),
-<a href=#432 id=432 data-nosnippet>432</a>        <span class="string">"memory_compressed" </span>=&gt; Box::new(MemoryCompressedAttention::new(
-<a href=#433 id=433 data-nosnippet>433</a>            dim,
-<a href=#434 id=434 data-nosnippet>434</a>            heads,
-<a href=#435 id=435 data-nosnippet>435</a>            causal,
-<a href=#436 id=436 data-nosnippet>436</a>            c.usize(<span class="string">"compression_factor"</span>)<span class="question-mark">?</span>,
-<a href=#437 id=437 data-nosnippet>437</a>            vb,
-<a href=#438 id=438 data-nosnippet>438</a>        )<span class="question-mark">?</span>),
-<a href=#439 id=439 data-nosnippet>439</a>        <span class="string">"rela" </span>=&gt; Box::new(ReLA::new(
-<a href=#440 id=440 data-nosnippet>440</a>            dim,
-<a href=#441 id=441 data-nosnippet>441</a>            heads,
-<a href=#442 id=442 data-nosnippet>442</a>            c.dim_head()<span class="question-mark">?</span>,
-<a href=#443 id=443 data-nosnippet>443</a>            causal,
-<a href=#444 id=444 data-nosnippet>444</a>            c.usize(<span class="string">"num_memory_kv"</span>)<span class="question-mark">?</span>,
-<a href=#445 id=445 data-nosnippet>445</a>            c.bool(<span class="string">"relu_squared"</span>)<span class="question-mark">?</span>,
-<a href=#446 id=446 data-nosnippet>446</a>            vb,
-<a href=#447 id=447 data-nosnippet>447</a>        )<span class="question-mark">?</span>),
-<a href=#448 id=448 data-nosnippet>448</a>        <span class="string">"gau" </span>=&gt; Box::new(Gau::new(
-<a href=#449 id=449 data-nosnippet>449</a>            dim,
-<a href=#450 id=450 data-nosnippet>450</a>            c.usize(<span class="string">"query_key_dim"</span>)<span class="question-mark">?</span>,
-<a href=#451 id=451 data-nosnippet>451</a>            <span class="number">2.0</span>,
-<a href=#452 id=452 data-nosnippet>452</a>            c.bool(<span class="string">"add_residual"</span>)<span class="question-mark">?</span>,
-<a href=#453 id=453 data-nosnippet>453</a>            causal,
-<a href=#454 id=454 data-nosnippet>454</a>            c.bool(<span class="string">"laplace"</span>)<span class="question-mark">?</span>,
-<a href=#455 id=455 data-nosnippet>455</a>            flash_norm(<span class="kw-2">&amp;</span>c)<span class="question-mark">?</span>,
-<a href=#456 id=456 data-nosnippet>456</a>            vb,
-<a href=#457 id=457 data-nosnippet>457</a>        )<span class="question-mark">?</span>),
-<a href=#458 id=458 data-nosnippet>458</a>        <span class="string">"flash" </span>=&gt; {
-<a href=#459 id=459 data-nosnippet>459</a>            <span class="kw">let </span><span class="kw-2">mut </span>f = FlashConfig::new(dim, c.usize(<span class="string">"group_size"</span>)<span class="question-mark">?</span>, c.usize(<span class="string">"query_key_dim"</span>)<span class="question-mark">?</span>);
-<a href=#460 id=460 data-nosnippet>460</a>            f.causal = causal;
-<a href=#461 id=461 data-nosnippet>461</a>            f.rotary_dim = c.opt_usize(<span class="string">"rotary_dim"</span>)<span class="question-mark">?</span>;
-<a href=#462 id=462 data-nosnippet>462</a>            f.norm = flash_norm(<span class="kw-2">&amp;</span>c)<span class="question-mark">?</span>;
-<a href=#463 id=463 data-nosnippet>463</a>            f.shift_tokens = c.bool(<span class="string">"shift_tokens"</span>)<span class="question-mark">?</span>;
-<a href=#464 id=464 data-nosnippet>464</a>            f.laplace_attn_fn = c.bool(<span class="string">"laplace"</span>)<span class="question-mark">?</span>;
-<a href=#465 id=465 data-nosnippet>465</a>            f.reduce_group_non_causal_attn = c.bool(<span class="string">"reduce_group"</span>)<span class="question-mark">?</span>;
-<a href=#466 id=466 data-nosnippet>466</a>            Box::new(Flash::new(f, vb)<span class="question-mark">?</span>)
-<a href=#467 id=467 data-nosnippet>467</a>        }
-<a href=#468 id=468 data-nosnippet>468</a>        <span class="string">"long_short" </span>=&gt; Box::new(LongShortAttention::new(
-<a href=#469 id=469 data-nosnippet>469</a>            dim,
-<a href=#470 id=470 data-nosnippet>470</a>            heads,
-<a href=#471 id=471 data-nosnippet>471</a>            c.dim_head()<span class="question-mark">?</span>,
-<a href=#472 id=472 data-nosnippet>472</a>            causal,
-<a href=#473 id=473 data-nosnippet>473</a>            c.usize(<span class="string">"window_size"</span>)<span class="question-mark">?</span>,
-<a href=#474 id=474 data-nosnippet>474</a>            c.usize(<span class="string">"segment_size"</span>)<span class="question-mark">?</span>,
-<a href=#475 id=475 data-nosnippet>475</a>            c.usize(<span class="string">"r"</span>)<span class="question-mark">?</span>,
-<a href=#476 id=476 data-nosnippet>476</a>            vb,
-<a href=#477 id=477 data-nosnippet>477</a>        )<span class="question-mark">?</span>),
-<a href=#478 id=478 data-nosnippet>478</a>        <span class="string">"h_transformer" </span>=&gt; Box::new(HAttention1D::new(
-<a href=#479 id=479 data-nosnippet>479</a>            dim,
-<a href=#480 id=480 data-nosnippet>480</a>            heads,
-<a href=#481 id=481 data-nosnippet>481</a>            c.dim_head()<span class="question-mark">?</span>,
-<a href=#482 id=482 data-nosnippet>482</a>            c.usize(<span class="string">"block_size"</span>)<span class="question-mark">?</span>,
-<a href=#483 id=483 data-nosnippet>483</a>            c.bool(<span class="string">"rotary"</span>)<span class="question-mark">?</span>,
-<a href=#484 id=484 data-nosnippet>484</a>            vb,
-<a href=#485 id=485 data-nosnippet>485</a>        )<span class="question-mark">?</span>),
-<a href=#486 id=486 data-nosnippet>486</a>        <span class="string">"agent" </span>=&gt; Box::new(AgentSelfAttention::new(
-<a href=#487 id=487 data-nosnippet>487</a>            dim,
-<a href=#488 id=488 data-nosnippet>488</a>            c.usize(<span class="string">"num_agent_tokens"</span>)<span class="question-mark">?</span>,
-<a href=#489 id=489 data-nosnippet>489</a>            heads,
-<a href=#490 id=490 data-nosnippet>490</a>            c.dim_head()<span class="question-mark">?</span>,
-<a href=#491 id=491 data-nosnippet>491</a>            c.bool(<span class="string">"talking_heads"</span>)<span class="question-mark">?</span>,
-<a href=#492 id=492 data-nosnippet>492</a>            c.bool(<span class="string">"gate"</span>)<span class="question-mark">?</span>,
-<a href=#493 id=493 data-nosnippet>493</a>            vb,
-<a href=#494 id=494 data-nosnippet>494</a>        )<span class="question-mark">?</span>),
-<a href=#495 id=495 data-nosnippet>495</a>        <span class="string">"taylor" </span>=&gt; {
-<a href=#496 id=496 data-nosnippet>496</a>            <span class="kw">let </span><span class="kw-2">mut </span>t = TaylorConfig::new(dim, heads, c.dim_head()<span class="question-mark">?</span>);
-<a href=#497 id=497 data-nosnippet>497</a>            t.causal = causal;
-<a href=#498 id=498 data-nosnippet>498</a>            t.one_headed_kv = c.bool(<span class="string">"one_headed_kv"</span>)<span class="question-mark">?</span>;
-<a href=#499 id=499 data-nosnippet>499</a>            t.rotary_emb = c.bool(<span class="string">"rotary_emb"</span>)<span class="question-mark">?</span>;
-<a href=#500 id=500 data-nosnippet>500</a>            t.gate_value_heads = c.bool(<span class="string">"gate_value_heads"</span>)<span class="question-mark">?</span>;
-<a href=#501 id=501 data-nosnippet>501</a>            t.prenorm = c.bool(<span class="string">"prenorm"</span>)<span class="question-mark">?</span>;
-<a href=#502 id=502 data-nosnippet>502</a>            t.shift_tokens = c.bool(<span class="string">"shift_tokens"</span>)<span class="question-mark">?</span>;
-<a href=#503 id=503 data-nosnippet>503</a>            t.remove_even_power_dups = c.bool(<span class="string">"remove_even_power_dups"</span>)<span class="question-mark">?</span>;
-<a href=#504 id=504 data-nosnippet>504</a>            Box::new(TaylorSeriesLinearAttn::new(t, vb)<span class="question-mark">?</span>)
-<a href=#505 id=505 data-nosnippet>505</a>        }
-<a href=#506 id=506 data-nosnippet>506</a>        <span class="string">"infini" </span>=&gt; {
-<a href=#507 id=507 data-nosnippet>507</a>            <span class="kw">let </span>attn = InfiniAttention::new(
-<a href=#508 id=508 data-nosnippet>508</a>                dim,
-<a href=#509 id=509 data-nosnippet>509</a>                heads,
-<a href=#510 id=510 data-nosnippet>510</a>                c.dim_head()<span class="question-mark">?</span>,
-<a href=#511 id=511 data-nosnippet>511</a>                c.bool(<span class="string">"use_mem_delta_rule"</span>)<span class="question-mark">?</span>,
-<a href=#512 id=512 data-nosnippet>512</a>                c.bool(<span class="string">"learned_delta_update"</span>)<span class="question-mark">?</span>,
-<a href=#513 id=513 data-nosnippet>513</a>                vb,
-<a href=#514 id=514 data-nosnippet>514</a>            )<span class="question-mark">?</span>;
-<a href=#515 id=515 data-nosnippet>515</a>            <span class="kw">let </span>segment_len = c.opt_usize(<span class="string">"segment_len"</span>)<span class="question-mark">?</span>.unwrap_or(usize::MAX);
-<a href=#516 id=516 data-nosnippet>516</a>            Box::new(Segmented { attn, segment_len })
-<a href=#517 id=517 data-nosnippet>517</a>        }
-<a href=#518 id=518 data-nosnippet>518</a>        <span class="string">"perceiver" </span>=&gt; {
-<a href=#519 id=519 data-nosnippet>519</a>            <span class="kw">if </span>c.opt_usize(<span class="string">"dim_context"</span>)<span class="question-mark">?</span>.is_some() {
-<a href=#520 id=520 data-nosnippet>520</a>                <span class="macro">bail!</span>(
-<a href=#521 id=521 data-nosnippet>521</a>                    <span class="string">"`dim_context` makes this cross-attention: build `PerceiverAttention` directly"
-<a href=#522 id=522 data-nosnippet>522</a>                </span>);
-<a href=#523 id=523 data-nosnippet>523</a>            }
-<a href=#524 id=524 data-nosnippet>524</a>            <span class="kw">if </span>c.bool(<span class="string">"inverted"</span>)<span class="question-mark">? </span>{
-<a href=#525 id=525 data-nosnippet>525</a>                <span class="macro">bail!</span>(
-<a href=#526 id=526 data-nosnippet>526</a>                    <span class="string">"inverted attention is a per-call option: build `PerceiverAttention` directly"
-<a href=#527 id=527 data-nosnippet>527</a>                </span>);
-<a href=#528 id=528 data-nosnippet>528</a>            }
-<a href=#529 id=529 data-nosnippet>529</a>            Box::new(PerceiverAttention::new(
-<a href=#530 id=530 data-nosnippet>530</a>                dim,
-<a href=#531 id=531 data-nosnippet>531</a>                <span class="prelude-val">None</span>,
-<a href=#532 id=532 data-nosnippet>532</a>                heads,
-<a href=#533 id=533 data-nosnippet>533</a>                c.dim_head()<span class="question-mark">?</span>,
-<a href=#534 id=534 data-nosnippet>534</a>                c.bool(<span class="string">"queries_contribute_kv"</span>)<span class="question-mark">?</span>,
-<a href=#535 id=535 data-nosnippet>535</a>                c.bool(<span class="string">"prenorm"</span>)<span class="question-mark">?</span>,
-<a href=#536 id=536 data-nosnippet>536</a>                vb,
-<a href=#537 id=537 data-nosnippet>537</a>            )<span class="question-mark">?</span>)
-<a href=#538 id=538 data-nosnippet>538</a>        }
-<a href=#539 id=539 data-nosnippet>539</a>        <span class="string">"sinkhorn" </span>=&gt; {
-<a href=#540 id=540 data-nosnippet>540</a>            <span class="kw">let </span><span class="kw-2">mut </span>s = SinkhornConfig::new(
-<a href=#541 id=541 data-nosnippet>541</a>                dim,
-<a href=#542 id=542 data-nosnippet>542</a>                heads,
-<a href=#543 id=543 data-nosnippet>543</a>                c.dim_head()<span class="question-mark">?</span>,
-<a href=#544 id=544 data-nosnippet>544</a>                c.usize(<span class="string">"bucket_size"</span>)<span class="question-mark">?</span>,
-<a href=#545 id=545 data-nosnippet>545</a>                c.usize(<span class="string">"n"</span>)<span class="question-mark">?</span>,
-<a href=#546 id=546 data-nosnippet>546</a>            );
-<a href=#547 id=547 data-nosnippet>547</a>            s.kv_bucket_size = c.opt_usize(<span class="string">"kv_bucket_size"</span>)<span class="question-mark">?</span>;
-<a href=#548 id=548 data-nosnippet>548</a>            s.causal = causal;
-<a href=#549 id=549 data-nosnippet>549</a>            s.n_sortcut = c.opt_usize(<span class="string">"n_sortcut"</span>)<span class="question-mark">?</span>.unwrap_or(<span class="number">0</span>);
-<a href=#550 id=550 data-nosnippet>550</a>            s.use_simple_sort_net = c.bool(<span class="string">"simple_sort_net"</span>)<span class="question-mark">?</span>;
-<a href=#551 id=551 data-nosnippet>551</a>            s.n_local_attn_heads = c.opt_usize(<span class="string">"n_local_attn_heads"</span>)<span class="question-mark">?</span>.unwrap_or(<span class="number">0</span>);
-<a href=#552 id=552 data-nosnippet>552</a>            s.n_top_buckets = c.opt_usize(<span class="string">"n_top_buckets"</span>)<span class="question-mark">?</span>.unwrap_or(<span class="number">1</span>);
-<a href=#553 id=553 data-nosnippet>553</a>            Box::new(SinkhornSelfAttention::new(s, vb)<span class="question-mark">?</span>)
-<a href=#554 id=554 data-nosnippet>554</a>        }
-<a href=#555 id=555 data-nosnippet>555</a>        <span class="string">"routing" </span>=&gt; {
-<a href=#556 id=556 data-nosnippet>556</a>            <span class="kw">let </span><span class="kw-2">mut </span>r = RoutingConfig::new(
-<a href=#557 id=557 data-nosnippet>557</a>                dim,
-<a href=#558 id=558 data-nosnippet>558</a>                heads,
-<a href=#559 id=559 data-nosnippet>559</a>                c.dim_head()<span class="question-mark">?</span>,
-<a href=#560 id=560 data-nosnippet>560</a>                c.usize(<span class="string">"n"</span>)<span class="question-mark">?</span>,
-<a href=#561 id=561 data-nosnippet>561</a>                c.usize(<span class="string">"window_size"</span>)<span class="question-mark">?</span>,
-<a href=#562 id=562 data-nosnippet>562</a>            );
-<a href=#563 id=563 data-nosnippet>563</a>            r.causal = causal;
-<a href=#564 id=564 data-nosnippet>564</a>            r.local_attn_heads = c.opt_usize(<span class="string">"local_attn_heads"</span>)<span class="question-mark">?</span>.unwrap_or(<span class="number">0</span>);
-<a href=#565 id=565 data-nosnippet>565</a>            r.local_attn_window_size = c.opt_usize(<span class="string">"local_attn_window_size"</span>)<span class="question-mark">?</span>;
-<a href=#566 id=566 data-nosnippet>566</a>            r.local_attn_radius_blocks = c.opt_usize(<span class="string">"local_attn_radius_blocks"</span>)<span class="question-mark">?</span>.unwrap_or(<span class="number">1</span>);
-<a href=#567 id=567 data-nosnippet>567</a>            r.num_mem_kv = c.opt_usize(<span class="string">"num_mem_kv"</span>)<span class="question-mark">?</span>.unwrap_or(<span class="number">0</span>);
-<a href=#568 id=568 data-nosnippet>568</a>            r.shared_qk = c.bool(<span class="string">"shared_qk"</span>)<span class="question-mark">?</span>;
-<a href=#569 id=569 data-nosnippet>569</a>            r.rotary = c.bool(<span class="string">"rotary"</span>)<span class="question-mark">?</span>;
-<a href=#570 id=570 data-nosnippet>570</a>            Box::new(RoutingAttention::new(r, vb)<span class="question-mark">?</span>)
-<a href=#571 id=571 data-nosnippet>571</a>        }
-<a href=#572 id=572 data-nosnippet>572</a>        <span class="string">"reformer" </span>=&gt; Box::new(LshSelfAttention::new(lsh_config(cfg)<span class="question-mark">?</span>, vb)<span class="question-mark">?</span>),
-<a href=#573 id=573 data-nosnippet>573</a>        <span class="string">"nsa" </span>=&gt; {
-<a href=#574 id=574 data-nosnippet>574</a>            <span class="kw">let </span><span class="kw-2">mut </span>n = NsaConfig::new(
-<a href=#575 id=575 data-nosnippet>575</a>                dim,
-<a href=#576 id=576 data-nosnippet>576</a>                c.dim_head()<span class="question-mark">?</span>,
-<a href=#577 id=577 data-nosnippet>577</a>                heads,
-<a href=#578 id=578 data-nosnippet>578</a>                c.usize(<span class="string">"sliding_window_size"</span>)<span class="question-mark">?</span>,
-<a href=#579 id=579 data-nosnippet>579</a>                c.usize(<span class="string">"compress_block_size"</span>)<span class="question-mark">?</span>,
-<a href=#580 id=580 data-nosnippet>580</a>                c.usize(<span class="string">"compress_block_sliding_stride"</span>)<span class="question-mark">?</span>,
-<a href=#581 id=581 data-nosnippet>581</a>                c.usize(<span class="string">"selection_block_size"</span>)<span class="question-mark">?</span>,
-<a href=#582 id=582 data-nosnippet>582</a>                c.usize(<span class="string">"num_selected_blocks"</span>)<span class="question-mark">?</span>,
-<a href=#583 id=583 data-nosnippet>583</a>            );
-<a href=#584 id=584 data-nosnippet>584</a>            n.kv_heads = c.opt_usize(<span class="string">"kv_heads"</span>)<span class="question-mark">?</span>;
-<a href=#585 id=585 data-nosnippet>585</a>            n.num_compressed_mem_kv = c.opt_usize(<span class="string">"num_compressed_mem_kv"</span>)<span class="question-mark">?</span>.unwrap_or(<span class="number">1</span>);
-<a href=#586 id=586 data-nosnippet>586</a>            n.causal = causal;
-<a href=#587 id=587 data-nosnippet>587</a>            n.use_diff_topk = c.bool(<span class="string">"use_diff_topk"</span>)<span class="question-mark">?</span>;
-<a href=#588 id=588 data-nosnippet>588</a>            n.query_heads_share_selected_kv = c.bool_or(<span class="string">"share_selected_kv"</span>, <span class="bool-val">true</span>)<span class="question-mark">?</span>;
-<a href=#589 id=589 data-nosnippet>589</a>            Box::new(SparseAttention::new(n, vb)<span class="question-mark">?</span>)
-<a href=#590 id=590 data-nosnippet>590</a>        }
-<a href=#591 id=591 data-nosnippet>591</a>        <span class="string">"block_recurrent" </span>=&gt; {
-<a href=#592 id=592 data-nosnippet>592</a>            <span class="kw">let </span><span class="kw-2">mut </span>b = BlockRecurrentConfig::new(
-<a href=#593 id=593 data-nosnippet>593</a>                dim,
-<a href=#594 id=594 data-nosnippet>594</a>                heads,
-<a href=#595 id=595 data-nosnippet>595</a>                c.dim_head()<span class="question-mark">?</span>,
-<a href=#596 id=596 data-nosnippet>596</a>                c.usize(<span class="string">"block_width"</span>)<span class="question-mark">?</span>,
-<a href=#597 id=597 data-nosnippet>597</a>                c.usize(<span class="string">"num_state_vectors"</span>)<span class="question-mark">?</span>,
-<a href=#598 id=598 data-nosnippet>598</a>            );
-<a href=#599 id=599 data-nosnippet>599</a>            b.qk_rmsnorm = c.bool_or(<span class="string">"qk_rmsnorm"</span>, b.qk_rmsnorm)<span class="question-mark">?</span>;
-<a href=#600 id=600 data-nosnippet>600</a>            <span class="kw">if let </span><span class="prelude-val">Some</span>(base) = c.opt_usize(<span class="string">"xpos_scale_base"</span>)<span class="question-mark">? </span>{
-<a href=#601 id=601 data-nosnippet>601</a>                b.xpos_scale_base = base <span class="kw">as </span>f64;
-<a href=#602 id=602 data-nosnippet>602</a>            }
-<a href=#603 id=603 data-nosnippet>603</a>            Box::new(BlockRecurrentAttention::new(b, vb)<span class="question-mark">?</span>)
-<a href=#604 id=604 data-nosnippet>604</a>        }
-<a href=#605 id=605 data-nosnippet>605</a>        other =&gt; <span class="macro">bail!</span>(
-<a href=#606 id=606 data-nosnippet>606</a>            <span class="string">"`{other}` is not a sequence module; build it with its typed API from `Bundle::var_builder` \
-<a href=#607 id=607 data-nosnippet>607</a>             (sequence modules: {})"</span>,
-<a href=#608 id=608 data-nosnippet>608</a>            SELF_ATTENTION_MODULES.join(<span class="string">", "</span>)
-<a href=#609 id=609 data-nosnippet>609</a>        ),
-<a href=#610 id=610 data-nosnippet>610</a>    })
-<a href=#611 id=611 data-nosnippet>611</a>}
+<a href=#335 id=335 data-nosnippet>335</a>    <span class="kw">pub fn </span>str(<span class="kw-2">&amp;</span><span class="self">self</span>, key: <span class="kw-2">&amp;</span>str) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="kw-2">&amp;</span>str&gt; {
+<a href=#336 id=336 data-nosnippet>336</a>        <span class="self">self</span>.<span class="number">0
+<a href=#337 id=337 data-nosnippet>337</a>            </span>.get(key)
+<a href=#338 id=338 data-nosnippet>338</a>            .and_then(Value::as_str)
+<a href=#339 id=339 data-nosnippet>339</a>            .ok_or_else(|| candle_core::Error::msg(<span class="macro">format!</span>(<span class="string">"config needs `{key}` (a string)"</span>)))
+<a href=#340 id=340 data-nosnippet>340</a>    }
+<a href=#341 id=341 data-nosnippet>341</a>
+<a href=#342 id=342 data-nosnippet>342</a>    <span class="kw">fn </span>dim_head(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="prelude-ty">Result</span>&lt;usize&gt; {
+<a href=#343 id=343 data-nosnippet>343</a>        <span class="kw">match </span><span class="self">self</span>.opt_usize(<span class="string">"dim_head"</span>)<span class="question-mark">? </span>{
+<a href=#344 id=344 data-nosnippet>344</a>            <span class="prelude-val">Some</span>(d) =&gt; <span class="prelude-val">Ok</span>(d),
+<a href=#345 id=345 data-nosnippet>345</a>            <span class="prelude-val">None </span>=&gt; <span class="prelude-val">Ok</span>(<span class="self">self</span>.usize(<span class="string">"dim"</span>)<span class="question-mark">? </span>/ <span class="self">self</span>.usize(<span class="string">"heads"</span>)<span class="question-mark">?</span>),
+<a href=#346 id=346 data-nosnippet>346</a>        }
+<a href=#347 id=347 data-nosnippet>347</a>    }
+<a href=#348 id=348 data-nosnippet>348</a>}
+<a href=#349 id=349 data-nosnippet>349</a>
+<a href=#350 id=350 data-nosnippet>350</a><span class="doccomment">/// The `AttentionConfig` for an `"mha"` config: `dim`, `heads`, `dim_head`, `causal`, `kv_heads`,
+<a href=#351 id=351 data-nosnippet>351</a>/// `rotary_dim`, `alibi`, `rel_pos`, `dim_context` and the x-transformers options under `xt`.
+<a href=#352 id=352 data-nosnippet>352</a></span><span class="kw">pub fn </span>attention_config(cfg: <span class="kw-2">&amp;</span>Value) -&gt; <span class="prelude-ty">Result</span>&lt;AttentionConfig&gt; {
+<a href=#353 id=353 data-nosnippet>353</a>    <span class="kw">let </span>c = LayerConfig(cfg);
+<a href=#354 id=354 data-nosnippet>354</a>    <span class="kw">let </span><span class="kw-2">mut </span>a = AttentionConfig::new(c.usize(<span class="string">"dim"</span>)<span class="question-mark">?</span>, c.usize(<span class="string">"heads"</span>)<span class="question-mark">?</span>, c.dim_head()<span class="question-mark">?</span>)
+<a href=#355 id=355 data-nosnippet>355</a>        .causal(c.bool(<span class="string">"causal"</span>)<span class="question-mark">?</span>);
+<a href=#356 id=356 data-nosnippet>356</a>    <span class="kw">if let </span><span class="prelude-val">Some</span>(kv) = c.opt_usize(<span class="string">"kv_heads"</span>)<span class="question-mark">? </span>{
+<a href=#357 id=357 data-nosnippet>357</a>        a = a.kv_heads(kv);
+<a href=#358 id=358 data-nosnippet>358</a>    }
+<a href=#359 id=359 data-nosnippet>359</a>    <span class="kw">if let </span><span class="prelude-val">Some</span>(r) = c.opt_usize(<span class="string">"rotary_dim"</span>)<span class="question-mark">? </span>{
+<a href=#360 id=360 data-nosnippet>360</a>        a = a.rotary_dim(r);
+<a href=#361 id=361 data-nosnippet>361</a>    }
+<a href=#362 id=362 data-nosnippet>362</a>    <span class="kw">if </span>c.bool(<span class="string">"alibi"</span>)<span class="question-mark">? </span>{
+<a href=#363 id=363 data-nosnippet>363</a>        a = a.alibi(<span class="bool-val">true</span>);
+<a href=#364 id=364 data-nosnippet>364</a>    }
+<a href=#365 id=365 data-nosnippet>365</a>    <span class="kw">if let </span><span class="prelude-val">Some</span>(dc) = c.opt_usize(<span class="string">"dim_context"</span>)<span class="question-mark">? </span>{
+<a href=#366 id=366 data-nosnippet>366</a>        a = a.dim_context(dc);
+<a href=#367 id=367 data-nosnippet>367</a>    }
+<a href=#368 id=368 data-nosnippet>368</a>    <span class="kw">if let </span><span class="prelude-val">Some</span>(rp) = cfg.get(<span class="string">"rel_pos"</span>).filter(|v| !v.is_null()) {
+<a href=#369 id=369 data-nosnippet>369</a>        <span class="kw">let </span>r = LayerConfig(rp);
+<a href=#370 id=370 data-nosnippet>370</a>        a = a.rel_pos(<span class="kw">match </span>r.str(<span class="string">"kind"</span>)<span class="question-mark">? </span>{
+<a href=#371 id=371 data-nosnippet>371</a>            <span class="string">"t5" </span>=&gt; RelPosBias::T5 {
+<a href=#372 id=372 data-nosnippet>372</a>                num_buckets: r.usize(<span class="string">"num_buckets"</span>)<span class="question-mark">?</span>,
+<a href=#373 id=373 data-nosnippet>373</a>                max_distance: r.usize(<span class="string">"max_distance"</span>)<span class="question-mark">?</span>,
+<a href=#374 id=374 data-nosnippet>374</a>            },
+<a href=#375 id=375 data-nosnippet>375</a>            <span class="string">"dynamic" </span>=&gt; RelPosBias::Dynamic {
+<a href=#376 id=376 data-nosnippet>376</a>                dim: r.usize(<span class="string">"dim"</span>)<span class="question-mark">?</span>,
+<a href=#377 id=377 data-nosnippet>377</a>                depth: r.usize(<span class="string">"depth"</span>)<span class="question-mark">?</span>,
+<a href=#378 id=378 data-nosnippet>378</a>                log_distance: r.bool(<span class="string">"log_distance"</span>)<span class="question-mark">?</span>,
+<a href=#379 id=379 data-nosnippet>379</a>                norm: r.bool(<span class="string">"norm"</span>)<span class="question-mark">?</span>,
+<a href=#380 id=380 data-nosnippet>380</a>            },
+<a href=#381 id=381 data-nosnippet>381</a>            other =&gt; <span class="macro">bail!</span>(<span class="string">"unknown rel_pos kind `{other}` (expected t5 or dynamic)"</span>),
+<a href=#382 id=382 data-nosnippet>382</a>        });
+<a href=#383 id=383 data-nosnippet>383</a>    }
+<a href=#384 id=384 data-nosnippet>384</a>    apply_xt_options(a, cfg.get(<span class="string">"xt"</span>))
+<a href=#385 id=385 data-nosnippet>385</a>}
+<a href=#386 id=386 data-nosnippet>386</a>
+<a href=#387 id=387 data-nosnippet>387</a><span class="doccomment">/// x-transformers `Attention` kwargs (the `xt` object) on top of `cfg`. Unknown keys are an
+<a href=#388 id=388 data-nosnippet>388</a>/// error, so a config can't silently build less than it asks for.
+<a href=#389 id=389 data-nosnippet>389</a></span><span class="kw">fn </span>apply_xt_options(<span class="kw-2">mut </span>cfg: AttentionConfig, xt: <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span>Value&gt;) -&gt; <span class="prelude-ty">Result</span>&lt;AttentionConfig&gt; {
+<a href=#390 id=390 data-nosnippet>390</a>    <span class="kw">let </span><span class="prelude-val">Some</span>(xt) = xt.and_then(Value::as_object) <span class="kw">else </span>{
+<a href=#391 id=391 data-nosnippet>391</a>        <span class="kw">return </span><span class="prelude-val">Ok</span>(cfg);
+<a href=#392 id=392 data-nosnippet>392</a>    };
+<a href=#393 id=393 data-nosnippet>393</a>    <span class="kw">let </span>num = |key: <span class="kw-2">&amp;</span>str| -&gt; <span class="prelude-ty">Result</span>&lt;f64&gt; {
+<a href=#394 id=394 data-nosnippet>394</a>        xt.get(key)
+<a href=#395 id=395 data-nosnippet>395</a>            .and_then(Value::as_f64)
+<a href=#396 id=396 data-nosnippet>396</a>            .ok_or_else(|| candle_core::Error::msg(<span class="macro">format!</span>(<span class="string">"xt.{key} must be a number"</span>)))
+<a href=#397 id=397 data-nosnippet>397</a>    };
+<a href=#398 id=398 data-nosnippet>398</a>    <span class="kw">let </span>int = |key: <span class="kw-2">&amp;</span>str| -&gt; <span class="prelude-ty">Result</span>&lt;usize&gt; {
+<a href=#399 id=399 data-nosnippet>399</a>        xt.get(key)
+<a href=#400 id=400 data-nosnippet>400</a>            .and_then(Value::as_u64)
+<a href=#401 id=401 data-nosnippet>401</a>            .map(|v| v <span class="kw">as </span>usize)
+<a href=#402 id=402 data-nosnippet>402</a>            .ok_or_else(|| candle_core::Error::msg(<span class="macro">format!</span>(<span class="string">"xt.{key} must be an integer"</span>)))
+<a href=#403 id=403 data-nosnippet>403</a>    };
+<a href=#404 id=404 data-nosnippet>404</a>    <span class="kw">let </span>flag = |key: <span class="kw-2">&amp;</span>str| -&gt; <span class="prelude-ty">Result</span>&lt;bool&gt; {
+<a href=#405 id=405 data-nosnippet>405</a>        xt.get(key)
+<a href=#406 id=406 data-nosnippet>406</a>            .and_then(Value::as_bool)
+<a href=#407 id=407 data-nosnippet>407</a>            .ok_or_else(|| candle_core::Error::msg(<span class="macro">format!</span>(<span class="string">"xt.{key} must be a bool"</span>)))
+<a href=#408 id=408 data-nosnippet>408</a>    };
+<a href=#409 id=409 data-nosnippet>409</a>    <span class="kw">for </span>key <span class="kw">in </span>xt.keys() {
+<a href=#410 id=410 data-nosnippet>410</a>        <span class="kw">let </span>k = key.as_str();
+<a href=#411 id=411 data-nosnippet>411</a>        cfg = <span class="kw">match </span>k {
+<a href=#412 id=412 data-nosnippet>412</a>            <span class="string">"qk_norm" </span>=&gt; cfg.qk_norm(flag(k)<span class="question-mark">?</span>),
+<a href=#413 id=413 data-nosnippet>413</a>            <span class="string">"qk_norm_groups" </span>=&gt; cfg.qk_norm_groups(int(k)<span class="question-mark">?</span>),
+<a href=#414 id=414 data-nosnippet>414</a>            <span class="string">"qk_norm_scale" </span>=&gt; cfg.qk_norm_scale(num(k)<span class="question-mark">?</span>),
+<a href=#415 id=415 data-nosnippet>415</a>            <span class="string">"qk_norm_dim_scale" </span>=&gt; cfg.qk_norm_dim_scale(flag(k)<span class="question-mark">?</span>),
+<a href=#416 id=416 data-nosnippet>416</a>            <span class="string">"num_mem_kv" </span>=&gt; cfg.num_mem_kv(int(k)<span class="question-mark">?</span>),
+<a href=#417 id=417 data-nosnippet>417</a>            <span class="string">"add_zero_kv" </span>=&gt; cfg.add_zero_kv(flag(k)<span class="question-mark">?</span>),
+<a href=#418 id=418 data-nosnippet>418</a>            <span class="string">"pre_talking_heads" </span>=&gt; cfg.pre_talking_heads(flag(k)<span class="question-mark">?</span>),
+<a href=#419 id=419 data-nosnippet>419</a>            <span class="string">"post_talking_heads" </span>=&gt; cfg.post_talking_heads(flag(k)<span class="question-mark">?</span>),
+<a href=#420 id=420 data-nosnippet>420</a>            <span class="string">"sparse_topk" </span>=&gt; cfg.sparse_topk(int(k)<span class="question-mark">?</span>),
+<a href=#421 id=421 data-nosnippet>421</a>            <span class="comment">// x-transformers splits this into a flag and a value; the flag alone means 50.
+<a href=#422 id=422 data-nosnippet>422</a>            </span><span class="string">"softclamp_logits" </span><span class="kw">if </span>flag(k)<span class="question-mark">? </span>=&gt; {
+<a href=#423 id=423 data-nosnippet>423</a>                cfg.logit_softclamp(<span class="kw">match </span>xt.get(<span class="string">"logit_softclamp_value"</span>) {
+<a href=#424 id=424 data-nosnippet>424</a>                    <span class="prelude-val">Some</span>(<span class="kw">_</span>) =&gt; num(<span class="string">"logit_softclamp_value"</span>)<span class="question-mark">?</span>,
+<a href=#425 id=425 data-nosnippet>425</a>                    <span class="prelude-val">None </span>=&gt; <span class="number">50.0</span>,
+<a href=#426 id=426 data-nosnippet>426</a>                })
+<a href=#427 id=427 data-nosnippet>427</a>            }
+<a href=#428 id=428 data-nosnippet>428</a>            <span class="string">"softclamp_logits" </span>| <span class="string">"logit_softclamp_value" </span>=&gt; cfg,
+<a href=#429 id=429 data-nosnippet>429</a>            <span class="string">"head_scale" </span>=&gt; cfg.head_scale(flag(k)<span class="question-mark">?</span>),
+<a href=#430 id=430 data-nosnippet>430</a>            <span class="string">"gate_values" </span>=&gt; cfg.gate_values(flag(k)<span class="question-mark">?</span>),
+<a href=#431 id=431 data-nosnippet>431</a>            <span class="string">"output_gate" </span>=&gt; cfg.output_gate(flag(k)<span class="question-mark">?</span>),
+<a href=#432 id=432 data-nosnippet>432</a>            <span class="string">"head_learned_sink" </span>=&gt; cfg.head_learned_sink(flag(k)<span class="question-mark">?</span>),
+<a href=#433 id=433 data-nosnippet>433</a>            <span class="comment">// Like softclamp: a flag plus a dimension.
+<a href=#434 id=434 data-nosnippet>434</a>            </span><span class="string">"use_latent_q" </span><span class="kw">if </span>flag(k)<span class="question-mark">? </span>=&gt; cfg.latent_q(int(<span class="string">"dim_latent_q"</span>)<span class="question-mark">?</span>),
+<a href=#435 id=435 data-nosnippet>435</a>            <span class="string">"use_latent_kv" </span><span class="kw">if </span>flag(k)<span class="question-mark">? </span>=&gt; cfg.latent_kv(int(<span class="string">"dim_latent_kv"</span>)<span class="question-mark">?</span>),
+<a href=#436 id=436 data-nosnippet>436</a>            <span class="string">"use_latent_q" </span>| <span class="string">"use_latent_kv" </span>| <span class="string">"dim_latent_q" </span>| <span class="string">"dim_latent_kv" </span>=&gt; cfg,
+<a href=#437 id=437 data-nosnippet>437</a>            <span class="string">"latent_rope_subheads" </span>=&gt; cfg.latent_rope_subheads(int(k)<span class="question-mark">?</span>),
+<a href=#438 id=438 data-nosnippet>438</a>            other =&gt; <span class="macro">bail!</span>(<span class="string">"x-transformers option `{other}` is not supported"</span>),
+<a href=#439 id=439 data-nosnippet>439</a>        };
+<a href=#440 id=440 data-nosnippet>440</a>    }
+<a href=#441 id=441 data-nosnippet>441</a>    <span class="prelude-val">Ok</span>(cfg)
+<a href=#442 id=442 data-nosnippet>442</a>}
+<a href=#443 id=443 data-nosnippet>443</a>
+<a href=#444 id=444 data-nosnippet>444</a><span class="doccomment">/// The `LshConfig` for a `"reformer"` config.
+<a href=#445 id=445 data-nosnippet>445</a></span><span class="kw">pub fn </span>lsh_config(cfg: <span class="kw-2">&amp;</span>Value) -&gt; <span class="prelude-ty">Result</span>&lt;LshConfig&gt; {
+<a href=#446 id=446 data-nosnippet>446</a>    <span class="kw">let </span>c = LayerConfig(cfg);
+<a href=#447 id=447 data-nosnippet>447</a>    <span class="kw">let </span><span class="kw-2">mut </span>l = LshConfig::new(c.usize(<span class="string">"dim"</span>)<span class="question-mark">?</span>, c.usize(<span class="string">"heads"</span>)<span class="question-mark">?</span>, c.dim_head()<span class="question-mark">?</span>);
+<a href=#448 id=448 data-nosnippet>448</a>    l.bucket_size = c.usize(<span class="string">"bucket_size"</span>)<span class="question-mark">?</span>;
+<a href=#449 id=449 data-nosnippet>449</a>    l.n_hashes = c.usize(<span class="string">"n_hashes"</span>)<span class="question-mark">?</span>;
+<a href=#450 id=450 data-nosnippet>450</a>    l.causal = c.bool(<span class="string">"causal"</span>)<span class="question-mark">?</span>;
+<a href=#451 id=451 data-nosnippet>451</a>    l.random_rotations_per_head = c.bool(<span class="string">"rotations_per_head"</span>)<span class="question-mark">?</span>;
+<a href=#452 id=452 data-nosnippet>452</a>    l.attend_across_buckets = c.bool(<span class="string">"attend_across_buckets"</span>)<span class="question-mark">?</span>;
+<a href=#453 id=453 data-nosnippet>453</a>    l.num_mem_kv = c.opt_usize(<span class="string">"num_mem_kv"</span>)<span class="question-mark">?</span>.unwrap_or(<span class="number">0</span>);
+<a href=#454 id=454 data-nosnippet>454</a>    l.one_value_head = c.bool(<span class="string">"one_value_head"</span>)<span class="question-mark">?</span>;
+<a href=#455 id=455 data-nosnippet>455</a>    l.use_full_attn = c.bool(<span class="string">"use_full_attn"</span>)<span class="question-mark">?</span>;
+<a href=#456 id=456 data-nosnippet>456</a>    l.rotary = c.bool(<span class="string">"rotary"</span>)<span class="question-mark">?</span>;
+<a href=#457 id=457 data-nosnippet>457</a>    <span class="prelude-val">Ok</span>(l)
+<a href=#458 id=458 data-nosnippet>458</a>}
+<a href=#459 id=459 data-nosnippet>459</a>
+<a href=#460 id=460 data-nosnippet>460</a><span class="kw">fn </span>flash_norm(c: <span class="kw-2">&amp;</span>LayerConfig) -&gt; <span class="prelude-ty">Result</span>&lt;FlashNorm&gt; {
+<a href=#461 id=461 data-nosnippet>461</a>    <span class="prelude-val">Ok</span>(<span class="kw">match </span>c.str(<span class="string">"norm"</span>)<span class="question-mark">? </span>{
+<a href=#462 id=462 data-nosnippet>462</a>        <span class="string">"layer" </span>=&gt; FlashNorm::LayerNorm,
+<a href=#463 id=463 data-nosnippet>463</a>        <span class="string">"scale" </span>=&gt; FlashNorm::ScaleNorm,
+<a href=#464 id=464 data-nosnippet>464</a>        other =&gt; <span class="macro">bail!</span>(<span class="string">"unknown norm `{other}` (expected layer or scale)"</span>),
+<a href=#465 id=465 data-nosnippet>465</a>    })
+<a href=#466 id=466 data-nosnippet>466</a>}
+<a href=#467 id=467 data-nosnippet>467</a>
+<a href=#468 id=468 data-nosnippet>468</a><span class="doccomment">/// Infini-attention over consecutive segments of `segment_len`, from an empty memory, as the
+<a href=#469 id=469 data-nosnippet>469</a>/// PyTorch side's `forward` runs it.
+<a href=#470 id=470 data-nosnippet>470</a></span><span class="kw">struct </span>Segmented {
+<a href=#471 id=471 data-nosnippet>471</a>    attn: InfiniAttention,
+<a href=#472 id=472 data-nosnippet>472</a>    segment_len: usize,
+<a href=#473 id=473 data-nosnippet>473</a>}
+<a href=#474 id=474 data-nosnippet>474</a>
+<a href=#475 id=475 data-nosnippet>475</a><span class="kw">impl </span>SelfAttention <span class="kw">for </span>Segmented {
+<a href=#476 id=476 data-nosnippet>476</a>    <span class="kw">fn </span>forward(<span class="kw-2">&amp;</span><span class="self">self</span>, x: <span class="kw-2">&amp;</span>Tensor, mask: <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span>Tensor&gt;) -&gt; <span class="prelude-ty">Result</span>&lt;Tensor&gt; {
+<a href=#477 id=477 data-nosnippet>477</a>        <span class="kw">if </span>mask.is_some() {
+<a href=#478 id=478 data-nosnippet>478</a>            <span class="macro">bail!</span>(<span class="string">"masking is not supported for Infini-attention"</span>);
+<a href=#479 id=479 data-nosnippet>479</a>        }
+<a href=#480 id=480 data-nosnippet>480</a>        <span class="prelude-val">Ok</span>(<span class="self">self</span>.attn.forward_segments(x, <span class="self">self</span>.segment_len, <span class="prelude-val">None</span>)<span class="question-mark">?</span>.<span class="number">0</span>)
+<a href=#481 id=481 data-nosnippet>481</a>    }
+<a href=#482 id=482 data-nosnippet>482</a>}
+<a href=#483 id=483 data-nosnippet>483</a>
+<a href=#484 id=484 data-nosnippet>484</a><span class="doccomment">/// Build the Rust layer for a sequence-module config (one of [`SELF_ATTENTION_MODULES`]) from the
+<a href=#485 id=485 data-nosnippet>485</a>/// weights under `vb`. It computes what `attention_rs_bridge.SelfAttention(config)` computes in
+<a href=#486 id=486 data-nosnippet>486</a>/// PyTorch.
+<a href=#487 id=487 data-nosnippet>487</a>///
+<a href=#488 id=488 data-nosnippet>488</a>/// Notes on a few modules:
+<a href=#489 id=489 data-nosnippet>489</a>/// * `performer`: causal key stabilisation follows performer-pytorch (`"causal_key_stabilizer":
+<a href=#490 id=490 data-nosnippet>490</a>///   "per_sequence"`, the default here) unless the config says `"none"`.
+<a href=#491 id=491 data-nosnippet>491</a>/// * `reformer`: the LSH rotations come from a fixed seed; PyTorch draws new ones on every call.
+<a href=#492 id=492 data-nosnippet>492</a>/// * `infini`: runs segments of `segment_len` (default: the whole input as one segment).
+<a href=#493 id=493 data-nosnippet>493</a>/// * `sinkhorn`, `routing`: `n` is the sequence length the module was built for.
+<a href=#494 id=494 data-nosnippet>494</a></span><span class="kw">pub fn </span>build_self_attention(cfg: <span class="kw-2">&amp;</span>Value, vb: VarBuilder) -&gt; <span class="prelude-ty">Result</span>&lt;DynSelfAttention&gt; {
+<a href=#495 id=495 data-nosnippet>495</a>    <span class="kw">let </span>c = LayerConfig(cfg);
+<a href=#496 id=496 data-nosnippet>496</a>    <span class="kw">let </span>module = c.module()<span class="question-mark">?</span>;
+<a href=#497 id=497 data-nosnippet>497</a>    <span class="kw">let </span>dim = c.usize(<span class="string">"dim"</span>)<span class="question-mark">?</span>;
+<a href=#498 id=498 data-nosnippet>498</a>    <span class="comment">// GAU and FLASH are single-headed and take no `heads`.
+<a href=#499 id=499 data-nosnippet>499</a>    </span><span class="kw">let </span>heads = <span class="kw">if </span><span class="macro">matches!</span>(module, <span class="string">"gau" </span>| <span class="string">"flash"</span>) {
+<a href=#500 id=500 data-nosnippet>500</a>        <span class="number">1
+<a href=#501 id=501 data-nosnippet>501</a>    </span>} <span class="kw">else </span>{
+<a href=#502 id=502 data-nosnippet>502</a>        c.usize(<span class="string">"heads"</span>)<span class="question-mark">?
+<a href=#503 id=503 data-nosnippet>503</a>    </span>};
+<a href=#504 id=504 data-nosnippet>504</a>    <span class="kw">let </span>causal = c.bool(<span class="string">"causal"</span>)<span class="question-mark">?</span>;
+<a href=#505 id=505 data-nosnippet>505</a>    <span class="prelude-val">Ok</span>(<span class="kw">match </span>module {
+<a href=#506 id=506 data-nosnippet>506</a>        <span class="string">"mha" </span>=&gt; {
+<a href=#507 id=507 data-nosnippet>507</a>            <span class="kw">if </span>c.opt_usize(<span class="string">"dim_context"</span>)<span class="question-mark">?</span>.is_some() {
+<a href=#508 id=508 data-nosnippet>508</a>                <span class="macro">bail!</span>(
+<a href=#509 id=509 data-nosnippet>509</a>                    <span class="string">"`dim_context` makes this cross-attention: build `Attention` from `attention_config`"
+<a href=#510 id=510 data-nosnippet>510</a>                </span>);
+<a href=#511 id=511 data-nosnippet>511</a>            }
+<a href=#512 id=512 data-nosnippet>512</a>            Box::new(Attention::new(attention_config(cfg)<span class="question-mark">?</span>, vb)<span class="question-mark">?</span>)
+<a href=#513 id=513 data-nosnippet>513</a>        }
+<a href=#514 id=514 data-nosnippet>514</a>        <span class="string">"memory_efficient" </span>=&gt; Box::new(MemoryEfficientAttention::new(
+<a href=#515 id=515 data-nosnippet>515</a>            dim,
+<a href=#516 id=516 data-nosnippet>516</a>            heads,
+<a href=#517 id=517 data-nosnippet>517</a>            c.dim_head()<span class="question-mark">?</span>,
+<a href=#518 id=518 data-nosnippet>518</a>            causal,
+<a href=#519 id=519 data-nosnippet>519</a>            c.usize(<span class="string">"q_bucket_size"</span>)<span class="question-mark">?</span>,
+<a href=#520 id=520 data-nosnippet>520</a>            c.usize(<span class="string">"k_bucket_size"</span>)<span class="question-mark">?</span>,
+<a href=#521 id=521 data-nosnippet>521</a>            vb,
+<a href=#522 id=522 data-nosnippet>522</a>        )<span class="question-mark">?</span>),
+<a href=#523 id=523 data-nosnippet>523</a>        <span class="string">"linear" </span>=&gt; Box::new(LinearAttention::new(dim, heads, c.dim_head()<span class="question-mark">?</span>, causal, vb)<span class="question-mark">?</span>),
+<a href=#524 id=524 data-nosnippet>524</a>        <span class="string">"performer" </span>=&gt; {
+<a href=#525 id=525 data-nosnippet>525</a>            <span class="kw">let </span><span class="kw-2">mut </span>p = PerformerAttention::new(
+<a href=#526 id=526 data-nosnippet>526</a>                dim,
+<a href=#527 id=527 data-nosnippet>527</a>                heads,
+<a href=#528 id=528 data-nosnippet>528</a>                c.dim_head()<span class="question-mark">?</span>,
+<a href=#529 id=529 data-nosnippet>529</a>                c.opt_usize(<span class="string">"nb_features"</span>)<span class="question-mark">?</span>,
+<a href=#530 id=530 data-nosnippet>530</a>                causal,
+<a href=#531 id=531 data-nosnippet>531</a>                vb,
+<a href=#532 id=532 data-nosnippet>532</a>            )<span class="question-mark">?</span>;
+<a href=#533 id=533 data-nosnippet>533</a>            <span class="kw">let </span>stabilizer = <span class="kw">match </span>cfg.get(<span class="string">"causal_key_stabilizer"</span>).and_then(Value::as_str) {
+<a href=#534 id=534 data-nosnippet>534</a>                <span class="prelude-val">None </span>| <span class="prelude-val">Some</span>(<span class="string">"per_sequence"</span>) =&gt; Stabilizer::PerSequence,
+<a href=#535 id=535 data-nosnippet>535</a>                <span class="prelude-val">Some</span>(<span class="string">"none"</span>) =&gt; Stabilizer::None,
+<a href=#536 id=536 data-nosnippet>536</a>                <span class="prelude-val">Some</span>(other) =&gt; <span class="macro">bail!</span>(<span class="string">"unknown causal_key_stabilizer `{other}`"</span>),
+<a href=#537 id=537 data-nosnippet>537</a>            };
+<a href=#538 id=538 data-nosnippet>538</a>            p.fast_attention_mut().set_causal_key_stabilizer(stabilizer);
+<a href=#539 id=539 data-nosnippet>539</a>            Box::new(p)
+<a href=#540 id=540 data-nosnippet>540</a>        }
+<a href=#541 id=541 data-nosnippet>541</a>        <span class="string">"linformer" </span>=&gt; Box::new(LinformerAttention::new(
+<a href=#542 id=542 data-nosnippet>542</a>            dim,
+<a href=#543 id=543 data-nosnippet>543</a>            c.usize(<span class="string">"seq_len"</span>)<span class="question-mark">?</span>,
+<a href=#544 id=544 data-nosnippet>544</a>            c.usize(<span class="string">"k"</span>)<span class="question-mark">?</span>,
+<a href=#545 id=545 data-nosnippet>545</a>            heads,
+<a href=#546 id=546 data-nosnippet>546</a>            c.dim_head()<span class="question-mark">?</span>,
+<a href=#547 id=547 data-nosnippet>547</a>            c.bool(<span class="string">"share_kv"</span>)<span class="question-mark">?</span>,
+<a href=#548 id=548 data-nosnippet>548</a>            vb,
+<a href=#549 id=549 data-nosnippet>549</a>        )<span class="question-mark">?</span>),
+<a href=#550 id=550 data-nosnippet>550</a>        <span class="string">"nystrom" </span>=&gt; Box::new(NystromAttention::new(
+<a href=#551 id=551 data-nosnippet>551</a>            dim,
+<a href=#552 id=552 data-nosnippet>552</a>            heads,
+<a href=#553 id=553 data-nosnippet>553</a>            c.dim_head()<span class="question-mark">?</span>,
+<a href=#554 id=554 data-nosnippet>554</a>            c.usize(<span class="string">"num_landmarks"</span>)<span class="question-mark">?</span>,
+<a href=#555 id=555 data-nosnippet>555</a>            c.usize(<span class="string">"pinv_iterations"</span>)<span class="question-mark">?</span>,
+<a href=#556 id=556 data-nosnippet>556</a>            c.bool(<span class="string">"residual"</span>)<span class="question-mark">?</span>,
+<a href=#557 id=557 data-nosnippet>557</a>            c.usize(<span class="string">"residual_conv_kernel"</span>)<span class="question-mark">?</span>,
+<a href=#558 id=558 data-nosnippet>558</a>            vb,
+<a href=#559 id=559 data-nosnippet>559</a>        )<span class="question-mark">?</span>),
+<a href=#560 id=560 data-nosnippet>560</a>        <span class="string">"local_mha" </span>=&gt; {
+<a href=#561 id=561 data-nosnippet>561</a>            <span class="kw">let </span>local = LocalAttentionConfig::new(c.usize(<span class="string">"window_size"</span>)<span class="question-mark">?</span>, causal)
+<a href=#562 id=562 data-nosnippet>562</a>                .exact_windowsize(c.bool(<span class="string">"exact_windowsize"</span>)<span class="question-mark">?</span>);
+<a href=#563 id=563 data-nosnippet>563</a>            Box::new(LocalMHA::new(dim, heads, c.dim_head()<span class="question-mark">?</span>, local, <span class="bool-val">true</span>, vb)<span class="question-mark">?</span>)
+<a href=#564 id=564 data-nosnippet>564</a>        }
+<a href=#565 id=565 data-nosnippet>565</a>        <span class="string">"fastformer" </span>=&gt; Box::new(Fastformer::new(
+<a href=#566 id=566 data-nosnippet>566</a>            dim,
+<a href=#567 id=567 data-nosnippet>567</a>            heads,
+<a href=#568 id=568 data-nosnippet>568</a>            c.dim_head()<span class="question-mark">?</span>,
+<a href=#569 id=569 data-nosnippet>569</a>            c.bool(<span class="string">"rotary"</span>)<span class="question-mark">?</span>,
+<a href=#570 id=570 data-nosnippet>570</a>            vb,
+<a href=#571 id=571 data-nosnippet>571</a>        )<span class="question-mark">?</span>),
+<a href=#572 id=572 data-nosnippet>572</a>        <span class="string">"memory_compressed" </span>=&gt; Box::new(MemoryCompressedAttention::new(
+<a href=#573 id=573 data-nosnippet>573</a>            dim,
+<a href=#574 id=574 data-nosnippet>574</a>            heads,
+<a href=#575 id=575 data-nosnippet>575</a>            causal,
+<a href=#576 id=576 data-nosnippet>576</a>            c.usize(<span class="string">"compression_factor"</span>)<span class="question-mark">?</span>,
+<a href=#577 id=577 data-nosnippet>577</a>            vb,
+<a href=#578 id=578 data-nosnippet>578</a>        )<span class="question-mark">?</span>),
+<a href=#579 id=579 data-nosnippet>579</a>        <span class="string">"rela" </span>=&gt; Box::new(ReLA::new(
+<a href=#580 id=580 data-nosnippet>580</a>            dim,
+<a href=#581 id=581 data-nosnippet>581</a>            heads,
+<a href=#582 id=582 data-nosnippet>582</a>            c.dim_head()<span class="question-mark">?</span>,
+<a href=#583 id=583 data-nosnippet>583</a>            causal,
+<a href=#584 id=584 data-nosnippet>584</a>            c.usize(<span class="string">"num_memory_kv"</span>)<span class="question-mark">?</span>,
+<a href=#585 id=585 data-nosnippet>585</a>            c.bool(<span class="string">"relu_squared"</span>)<span class="question-mark">?</span>,
+<a href=#586 id=586 data-nosnippet>586</a>            vb,
+<a href=#587 id=587 data-nosnippet>587</a>        )<span class="question-mark">?</span>),
+<a href=#588 id=588 data-nosnippet>588</a>        <span class="string">"gau" </span>=&gt; Box::new(Gau::new(
+<a href=#589 id=589 data-nosnippet>589</a>            dim,
+<a href=#590 id=590 data-nosnippet>590</a>            c.usize(<span class="string">"query_key_dim"</span>)<span class="question-mark">?</span>,
+<a href=#591 id=591 data-nosnippet>591</a>            <span class="number">2.0</span>,
+<a href=#592 id=592 data-nosnippet>592</a>            c.bool(<span class="string">"add_residual"</span>)<span class="question-mark">?</span>,
+<a href=#593 id=593 data-nosnippet>593</a>            causal,
+<a href=#594 id=594 data-nosnippet>594</a>            c.bool(<span class="string">"laplace"</span>)<span class="question-mark">?</span>,
+<a href=#595 id=595 data-nosnippet>595</a>            flash_norm(<span class="kw-2">&amp;</span>c)<span class="question-mark">?</span>,
+<a href=#596 id=596 data-nosnippet>596</a>            vb,
+<a href=#597 id=597 data-nosnippet>597</a>        )<span class="question-mark">?</span>),
+<a href=#598 id=598 data-nosnippet>598</a>        <span class="string">"flash" </span>=&gt; {
+<a href=#599 id=599 data-nosnippet>599</a>            <span class="kw">let </span><span class="kw-2">mut </span>f = FlashConfig::new(dim, c.usize(<span class="string">"group_size"</span>)<span class="question-mark">?</span>, c.usize(<span class="string">"query_key_dim"</span>)<span class="question-mark">?</span>);
+<a href=#600 id=600 data-nosnippet>600</a>            f.causal = causal;
+<a href=#601 id=601 data-nosnippet>601</a>            f.rotary_dim = c.opt_usize(<span class="string">"rotary_dim"</span>)<span class="question-mark">?</span>;
+<a href=#602 id=602 data-nosnippet>602</a>            f.norm = flash_norm(<span class="kw-2">&amp;</span>c)<span class="question-mark">?</span>;
+<a href=#603 id=603 data-nosnippet>603</a>            f.shift_tokens = c.bool(<span class="string">"shift_tokens"</span>)<span class="question-mark">?</span>;
+<a href=#604 id=604 data-nosnippet>604</a>            f.laplace_attn_fn = c.bool(<span class="string">"laplace"</span>)<span class="question-mark">?</span>;
+<a href=#605 id=605 data-nosnippet>605</a>            f.reduce_group_non_causal_attn = c.bool(<span class="string">"reduce_group"</span>)<span class="question-mark">?</span>;
+<a href=#606 id=606 data-nosnippet>606</a>            Box::new(Flash::new(f, vb)<span class="question-mark">?</span>)
+<a href=#607 id=607 data-nosnippet>607</a>        }
+<a href=#608 id=608 data-nosnippet>608</a>        <span class="string">"long_short" </span>=&gt; Box::new(LongShortAttention::new(
+<a href=#609 id=609 data-nosnippet>609</a>            dim,
+<a href=#610 id=610 data-nosnippet>610</a>            heads,
+<a href=#611 id=611 data-nosnippet>611</a>            c.dim_head()<span class="question-mark">?</span>,
+<a href=#612 id=612 data-nosnippet>612</a>            causal,
+<a href=#613 id=613 data-nosnippet>613</a>            c.usize(<span class="string">"window_size"</span>)<span class="question-mark">?</span>,
+<a href=#614 id=614 data-nosnippet>614</a>            c.usize(<span class="string">"segment_size"</span>)<span class="question-mark">?</span>,
+<a href=#615 id=615 data-nosnippet>615</a>            c.usize(<span class="string">"r"</span>)<span class="question-mark">?</span>,
+<a href=#616 id=616 data-nosnippet>616</a>            vb,
+<a href=#617 id=617 data-nosnippet>617</a>        )<span class="question-mark">?</span>),
+<a href=#618 id=618 data-nosnippet>618</a>        <span class="string">"h_transformer" </span>=&gt; Box::new(HAttention1D::new(
+<a href=#619 id=619 data-nosnippet>619</a>            dim,
+<a href=#620 id=620 data-nosnippet>620</a>            heads,
+<a href=#621 id=621 data-nosnippet>621</a>            c.dim_head()<span class="question-mark">?</span>,
+<a href=#622 id=622 data-nosnippet>622</a>            c.usize(<span class="string">"block_size"</span>)<span class="question-mark">?</span>,
+<a href=#623 id=623 data-nosnippet>623</a>            c.bool(<span class="string">"rotary"</span>)<span class="question-mark">?</span>,
+<a href=#624 id=624 data-nosnippet>624</a>            vb,
+<a href=#625 id=625 data-nosnippet>625</a>        )<span class="question-mark">?</span>),
+<a href=#626 id=626 data-nosnippet>626</a>        <span class="string">"agent" </span>=&gt; Box::new(AgentSelfAttention::new(
+<a href=#627 id=627 data-nosnippet>627</a>            dim,
+<a href=#628 id=628 data-nosnippet>628</a>            c.usize(<span class="string">"num_agent_tokens"</span>)<span class="question-mark">?</span>,
+<a href=#629 id=629 data-nosnippet>629</a>            heads,
+<a href=#630 id=630 data-nosnippet>630</a>            c.dim_head()<span class="question-mark">?</span>,
+<a href=#631 id=631 data-nosnippet>631</a>            c.bool(<span class="string">"talking_heads"</span>)<span class="question-mark">?</span>,
+<a href=#632 id=632 data-nosnippet>632</a>            c.bool(<span class="string">"gate"</span>)<span class="question-mark">?</span>,
+<a href=#633 id=633 data-nosnippet>633</a>            vb,
+<a href=#634 id=634 data-nosnippet>634</a>        )<span class="question-mark">?</span>),
+<a href=#635 id=635 data-nosnippet>635</a>        <span class="string">"taylor" </span>=&gt; {
+<a href=#636 id=636 data-nosnippet>636</a>            <span class="kw">let </span><span class="kw-2">mut </span>t = TaylorConfig::new(dim, heads, c.dim_head()<span class="question-mark">?</span>);
+<a href=#637 id=637 data-nosnippet>637</a>            t.causal = causal;
+<a href=#638 id=638 data-nosnippet>638</a>            t.one_headed_kv = c.bool(<span class="string">"one_headed_kv"</span>)<span class="question-mark">?</span>;
+<a href=#639 id=639 data-nosnippet>639</a>            t.rotary_emb = c.bool(<span class="string">"rotary_emb"</span>)<span class="question-mark">?</span>;
+<a href=#640 id=640 data-nosnippet>640</a>            t.gate_value_heads = c.bool(<span class="string">"gate_value_heads"</span>)<span class="question-mark">?</span>;
+<a href=#641 id=641 data-nosnippet>641</a>            t.prenorm = c.bool(<span class="string">"prenorm"</span>)<span class="question-mark">?</span>;
+<a href=#642 id=642 data-nosnippet>642</a>            t.shift_tokens = c.bool(<span class="string">"shift_tokens"</span>)<span class="question-mark">?</span>;
+<a href=#643 id=643 data-nosnippet>643</a>            t.remove_even_power_dups = c.bool(<span class="string">"remove_even_power_dups"</span>)<span class="question-mark">?</span>;
+<a href=#644 id=644 data-nosnippet>644</a>            Box::new(TaylorSeriesLinearAttn::new(t, vb)<span class="question-mark">?</span>)
+<a href=#645 id=645 data-nosnippet>645</a>        }
+<a href=#646 id=646 data-nosnippet>646</a>        <span class="string">"infini" </span>=&gt; {
+<a href=#647 id=647 data-nosnippet>647</a>            <span class="kw">let </span>attn = InfiniAttention::new(
+<a href=#648 id=648 data-nosnippet>648</a>                dim,
+<a href=#649 id=649 data-nosnippet>649</a>                heads,
+<a href=#650 id=650 data-nosnippet>650</a>                c.dim_head()<span class="question-mark">?</span>,
+<a href=#651 id=651 data-nosnippet>651</a>                c.bool(<span class="string">"use_mem_delta_rule"</span>)<span class="question-mark">?</span>,
+<a href=#652 id=652 data-nosnippet>652</a>                c.bool(<span class="string">"learned_delta_update"</span>)<span class="question-mark">?</span>,
+<a href=#653 id=653 data-nosnippet>653</a>                vb,
+<a href=#654 id=654 data-nosnippet>654</a>            )<span class="question-mark">?</span>;
+<a href=#655 id=655 data-nosnippet>655</a>            <span class="kw">let </span>segment_len = c.opt_usize(<span class="string">"segment_len"</span>)<span class="question-mark">?</span>.unwrap_or(usize::MAX);
+<a href=#656 id=656 data-nosnippet>656</a>            Box::new(Segmented { attn, segment_len })
+<a href=#657 id=657 data-nosnippet>657</a>        }
+<a href=#658 id=658 data-nosnippet>658</a>        <span class="string">"perceiver" </span>=&gt; {
+<a href=#659 id=659 data-nosnippet>659</a>            <span class="kw">if </span>c.opt_usize(<span class="string">"dim_context"</span>)<span class="question-mark">?</span>.is_some() {
+<a href=#660 id=660 data-nosnippet>660</a>                <span class="macro">bail!</span>(
+<a href=#661 id=661 data-nosnippet>661</a>                    <span class="string">"`dim_context` makes this cross-attention: build `PerceiverAttention` directly"
+<a href=#662 id=662 data-nosnippet>662</a>                </span>);
+<a href=#663 id=663 data-nosnippet>663</a>            }
+<a href=#664 id=664 data-nosnippet>664</a>            <span class="kw">if </span>c.bool(<span class="string">"inverted"</span>)<span class="question-mark">? </span>{
+<a href=#665 id=665 data-nosnippet>665</a>                <span class="macro">bail!</span>(
+<a href=#666 id=666 data-nosnippet>666</a>                    <span class="string">"inverted attention is a per-call option: build `PerceiverAttention` directly"
+<a href=#667 id=667 data-nosnippet>667</a>                </span>);
+<a href=#668 id=668 data-nosnippet>668</a>            }
+<a href=#669 id=669 data-nosnippet>669</a>            Box::new(PerceiverAttention::new(
+<a href=#670 id=670 data-nosnippet>670</a>                dim,
+<a href=#671 id=671 data-nosnippet>671</a>                <span class="prelude-val">None</span>,
+<a href=#672 id=672 data-nosnippet>672</a>                heads,
+<a href=#673 id=673 data-nosnippet>673</a>                c.dim_head()<span class="question-mark">?</span>,
+<a href=#674 id=674 data-nosnippet>674</a>                c.bool(<span class="string">"queries_contribute_kv"</span>)<span class="question-mark">?</span>,
+<a href=#675 id=675 data-nosnippet>675</a>                c.bool(<span class="string">"prenorm"</span>)<span class="question-mark">?</span>,
+<a href=#676 id=676 data-nosnippet>676</a>                vb,
+<a href=#677 id=677 data-nosnippet>677</a>            )<span class="question-mark">?</span>)
+<a href=#678 id=678 data-nosnippet>678</a>        }
+<a href=#679 id=679 data-nosnippet>679</a>        <span class="string">"sinkhorn" </span>=&gt; {
+<a href=#680 id=680 data-nosnippet>680</a>            <span class="kw">let </span><span class="kw-2">mut </span>s = SinkhornConfig::new(
+<a href=#681 id=681 data-nosnippet>681</a>                dim,
+<a href=#682 id=682 data-nosnippet>682</a>                heads,
+<a href=#683 id=683 data-nosnippet>683</a>                c.dim_head()<span class="question-mark">?</span>,
+<a href=#684 id=684 data-nosnippet>684</a>                c.usize(<span class="string">"bucket_size"</span>)<span class="question-mark">?</span>,
+<a href=#685 id=685 data-nosnippet>685</a>                c.usize(<span class="string">"n"</span>)<span class="question-mark">?</span>,
+<a href=#686 id=686 data-nosnippet>686</a>            );
+<a href=#687 id=687 data-nosnippet>687</a>            s.kv_bucket_size = c.opt_usize(<span class="string">"kv_bucket_size"</span>)<span class="question-mark">?</span>;
+<a href=#688 id=688 data-nosnippet>688</a>            s.causal = causal;
+<a href=#689 id=689 data-nosnippet>689</a>            s.n_sortcut = c.opt_usize(<span class="string">"n_sortcut"</span>)<span class="question-mark">?</span>.unwrap_or(<span class="number">0</span>);
+<a href=#690 id=690 data-nosnippet>690</a>            s.use_simple_sort_net = c.bool(<span class="string">"simple_sort_net"</span>)<span class="question-mark">?</span>;
+<a href=#691 id=691 data-nosnippet>691</a>            s.n_local_attn_heads = c.opt_usize(<span class="string">"n_local_attn_heads"</span>)<span class="question-mark">?</span>.unwrap_or(<span class="number">0</span>);
+<a href=#692 id=692 data-nosnippet>692</a>            s.n_top_buckets = c.opt_usize(<span class="string">"n_top_buckets"</span>)<span class="question-mark">?</span>.unwrap_or(<span class="number">1</span>);
+<a href=#693 id=693 data-nosnippet>693</a>            Box::new(SinkhornSelfAttention::new(s, vb)<span class="question-mark">?</span>)
+<a href=#694 id=694 data-nosnippet>694</a>        }
+<a href=#695 id=695 data-nosnippet>695</a>        <span class="string">"routing" </span>=&gt; {
+<a href=#696 id=696 data-nosnippet>696</a>            <span class="kw">let </span><span class="kw-2">mut </span>r = RoutingConfig::new(
+<a href=#697 id=697 data-nosnippet>697</a>                dim,
+<a href=#698 id=698 data-nosnippet>698</a>                heads,
+<a href=#699 id=699 data-nosnippet>699</a>                c.dim_head()<span class="question-mark">?</span>,
+<a href=#700 id=700 data-nosnippet>700</a>                c.usize(<span class="string">"n"</span>)<span class="question-mark">?</span>,
+<a href=#701 id=701 data-nosnippet>701</a>                c.usize(<span class="string">"window_size"</span>)<span class="question-mark">?</span>,
+<a href=#702 id=702 data-nosnippet>702</a>            );
+<a href=#703 id=703 data-nosnippet>703</a>            r.causal = causal;
+<a href=#704 id=704 data-nosnippet>704</a>            r.local_attn_heads = c.opt_usize(<span class="string">"local_attn_heads"</span>)<span class="question-mark">?</span>.unwrap_or(<span class="number">0</span>);
+<a href=#705 id=705 data-nosnippet>705</a>            r.local_attn_window_size = c.opt_usize(<span class="string">"local_attn_window_size"</span>)<span class="question-mark">?</span>;
+<a href=#706 id=706 data-nosnippet>706</a>            r.local_attn_radius_blocks = c.opt_usize(<span class="string">"local_attn_radius_blocks"</span>)<span class="question-mark">?</span>.unwrap_or(<span class="number">1</span>);
+<a href=#707 id=707 data-nosnippet>707</a>            r.num_mem_kv = c.opt_usize(<span class="string">"num_mem_kv"</span>)<span class="question-mark">?</span>.unwrap_or(<span class="number">0</span>);
+<a href=#708 id=708 data-nosnippet>708</a>            r.shared_qk = c.bool(<span class="string">"shared_qk"</span>)<span class="question-mark">?</span>;
+<a href=#709 id=709 data-nosnippet>709</a>            r.rotary = c.bool(<span class="string">"rotary"</span>)<span class="question-mark">?</span>;
+<a href=#710 id=710 data-nosnippet>710</a>            Box::new(RoutingAttention::new(r, vb)<span class="question-mark">?</span>)
+<a href=#711 id=711 data-nosnippet>711</a>        }
+<a href=#712 id=712 data-nosnippet>712</a>        <span class="string">"reformer" </span>=&gt; Box::new(LshSelfAttention::new(lsh_config(cfg)<span class="question-mark">?</span>, vb)<span class="question-mark">?</span>),
+<a href=#713 id=713 data-nosnippet>713</a>        <span class="string">"nsa" </span>=&gt; {
+<a href=#714 id=714 data-nosnippet>714</a>            <span class="kw">let </span><span class="kw-2">mut </span>n = NsaConfig::new(
+<a href=#715 id=715 data-nosnippet>715</a>                dim,
+<a href=#716 id=716 data-nosnippet>716</a>                c.dim_head()<span class="question-mark">?</span>,
+<a href=#717 id=717 data-nosnippet>717</a>                heads,
+<a href=#718 id=718 data-nosnippet>718</a>                c.usize(<span class="string">"sliding_window_size"</span>)<span class="question-mark">?</span>,
+<a href=#719 id=719 data-nosnippet>719</a>                c.usize(<span class="string">"compress_block_size"</span>)<span class="question-mark">?</span>,
+<a href=#720 id=720 data-nosnippet>720</a>                c.usize(<span class="string">"compress_block_sliding_stride"</span>)<span class="question-mark">?</span>,
+<a href=#721 id=721 data-nosnippet>721</a>                c.usize(<span class="string">"selection_block_size"</span>)<span class="question-mark">?</span>,
+<a href=#722 id=722 data-nosnippet>722</a>                c.usize(<span class="string">"num_selected_blocks"</span>)<span class="question-mark">?</span>,
+<a href=#723 id=723 data-nosnippet>723</a>            );
+<a href=#724 id=724 data-nosnippet>724</a>            n.kv_heads = c.opt_usize(<span class="string">"kv_heads"</span>)<span class="question-mark">?</span>;
+<a href=#725 id=725 data-nosnippet>725</a>            n.num_compressed_mem_kv = c.opt_usize(<span class="string">"num_compressed_mem_kv"</span>)<span class="question-mark">?</span>.unwrap_or(<span class="number">1</span>);
+<a href=#726 id=726 data-nosnippet>726</a>            n.causal = causal;
+<a href=#727 id=727 data-nosnippet>727</a>            n.use_diff_topk = c.bool(<span class="string">"use_diff_topk"</span>)<span class="question-mark">?</span>;
+<a href=#728 id=728 data-nosnippet>728</a>            n.query_heads_share_selected_kv = c.bool_or(<span class="string">"share_selected_kv"</span>, <span class="bool-val">true</span>)<span class="question-mark">?</span>;
+<a href=#729 id=729 data-nosnippet>729</a>            Box::new(SparseAttention::new(n, vb)<span class="question-mark">?</span>)
+<a href=#730 id=730 data-nosnippet>730</a>        }
+<a href=#731 id=731 data-nosnippet>731</a>        <span class="string">"block_recurrent" </span>=&gt; {
+<a href=#732 id=732 data-nosnippet>732</a>            <span class="kw">let </span><span class="kw-2">mut </span>b = BlockRecurrentConfig::new(
+<a href=#733 id=733 data-nosnippet>733</a>                dim,
+<a href=#734 id=734 data-nosnippet>734</a>                heads,
+<a href=#735 id=735 data-nosnippet>735</a>                c.dim_head()<span class="question-mark">?</span>,
+<a href=#736 id=736 data-nosnippet>736</a>                c.usize(<span class="string">"block_width"</span>)<span class="question-mark">?</span>,
+<a href=#737 id=737 data-nosnippet>737</a>                c.usize(<span class="string">"num_state_vectors"</span>)<span class="question-mark">?</span>,
+<a href=#738 id=738 data-nosnippet>738</a>            );
+<a href=#739 id=739 data-nosnippet>739</a>            b.qk_rmsnorm = c.bool_or(<span class="string">"qk_rmsnorm"</span>, b.qk_rmsnorm)<span class="question-mark">?</span>;
+<a href=#740 id=740 data-nosnippet>740</a>            <span class="kw">if let </span><span class="prelude-val">Some</span>(base) = c.opt_usize(<span class="string">"xpos_scale_base"</span>)<span class="question-mark">? </span>{
+<a href=#741 id=741 data-nosnippet>741</a>                b.xpos_scale_base = base <span class="kw">as </span>f64;
+<a href=#742 id=742 data-nosnippet>742</a>            }
+<a href=#743 id=743 data-nosnippet>743</a>            Box::new(BlockRecurrentAttention::new(b, vb)<span class="question-mark">?</span>)
+<a href=#744 id=744 data-nosnippet>744</a>        }
+<a href=#745 id=745 data-nosnippet>745</a>        other =&gt; <span class="macro">bail!</span>(
+<a href=#746 id=746 data-nosnippet>746</a>            <span class="string">"`{other}` is not a sequence module; build it with its typed API from `Bundle::var_builder` \
+<a href=#747 id=747 data-nosnippet>747</a>             (sequence modules: {})"</span>,
+<a href=#748 id=748 data-nosnippet>748</a>            SELF_ATTENTION_MODULES.join(<span class="string">", "</span>)
+<a href=#749 id=749 data-nosnippet>749</a>        ),
+<a href=#750 id=750 data-nosnippet>750</a>    })
+<a href=#751 id=751 data-nosnippet>751</a>}
 </code></pre></div></section></main></body></html>

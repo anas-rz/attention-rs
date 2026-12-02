@@ -18,12 +18,12 @@
 <a href=#18 id=18 data-nosnippet>18</a>//! A fresh `VarMap` initialises the strategy gate to zero weights and biases (PyTorch starts the biases
 <a href=#19 id=19 data-nosnippet>19</a>//! at `[-2, -2, 2]` per head, favouring the sliding window); set them when training from scratch.
 <a href=#20 id=20 data-nosnippet>20</a>
-<a href=#21 id=21 data-nosnippet>21</a></span><span class="kw">use </span>candle_core::{D, DType, <span class="prelude-ty">Result</span>, Tensor};
+<a href=#21 id=21 data-nosnippet>21</a></span><span class="kw">use </span>candle_core::{D, <span class="prelude-ty">Result</span>, Tensor};
 <a href=#22 id=22 data-nosnippet>22</a><span class="kw">use </span>candle_nn::{Init, Linear, Module, VarBuilder, linear, linear_no_bias};
 <a href=#23 id=23 data-nosnippet>23</a>
 <a href=#24 id=24 data-nosnippet>24</a><span class="kw">use </span><span class="kw">crate</span>::local::{LocalAttentionConfig, local_attention};
 <a href=#25 id=25 data-nosnippet>25</a><span class="kw">use </span><span class="kw">crate</span>::positional::{RotaryEmbedding, RotaryLayout};
-<a href=#26 id=26 data-nosnippet>26</a><span class="kw">use </span><span class="kw">crate</span>::utils::{masked_fill, merge_heads, mm, split_heads};
+<a href=#26 id=26 data-nosnippet>26</a><span class="kw">use </span><span class="kw">crate</span>::utils::{masked_fill, merge_heads, mm, softmax_last_dim_f32, split_heads};
 <a href=#27 id=27 data-nosnippet>27</a>
 <a href=#28 id=28 data-nosnippet>28</a><span class="attr">#[derive(Debug, Clone)]
 <a href=#29 id=29 data-nosnippet>29</a></span><span class="kw">pub struct </span>NsaConfig {
@@ -129,7 +129,7 @@
 <a href=#129 id=129 data-nosnippet>129</a>    <span class="kw">if let </span><span class="prelude-val">Some</span>(m) = mask {
 <a href=#130 id=130 data-nosnippet>130</a>        sim = masked_fill(<span class="kw-2">&amp;</span>sim, <span class="kw-2">&amp;</span>m.eq(<span class="number">0u8</span>)<span class="question-mark">?</span>, -f32::MAX / <span class="number">10.0</span>)<span class="question-mark">?</span>;
 <a href=#131 id=131 data-nosnippet>131</a>    }
-<a href=#132 id=132 data-nosnippet>132</a>    <span class="kw">let </span>attn = candle_nn::ops::softmax_last_dim(<span class="kw-2">&amp;</span>sim.contiguous()<span class="question-mark">?</span>)<span class="question-mark">?</span>;
+<a href=#132 id=132 data-nosnippet>132</a>    <span class="kw">let </span>attn = softmax_last_dim_f32(<span class="kw-2">&amp;</span>sim)<span class="question-mark">?</span>;
 <a href=#133 id=133 data-nosnippet>133</a>    <span class="prelude-val">Ok</span>((mm(<span class="kw-2">&amp;</span>attn, <span class="kw-2">&amp;</span>v)<span class="question-mark">?</span>, sim))
 <a href=#134 id=134 data-nosnippet>134</a>}
 <a href=#135 id=135 data-nosnippet>135</a>
@@ -154,350 +154,371 @@
 <a href=#154 id=154 data-nosnippet>154</a><span class="kw">impl </span>SparseAttention {
 <a href=#155 id=155 data-nosnippet>155</a>    <span class="kw">pub fn </span>new(cfg: NsaConfig, vb: VarBuilder) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="self">Self</span>&gt; {
 <a href=#156 id=156 data-nosnippet>156</a>        <span class="kw">let </span>kv_heads = cfg.kv_heads.unwrap_or(cfg.heads);
-<a href=#157 id=157 data-nosnippet>157</a>        <span class="macro">assert!</span>(
-<a href=#158 id=158 data-nosnippet>158</a>            cfg.heads.is_multiple_of(kv_heads),
-<a href=#159 id=159 data-nosnippet>159</a>            <span class="string">"heads must be divisible by kv_heads"
-<a href=#160 id=160 data-nosnippet>160</a>        </span>);
-<a href=#161 id=161 data-nosnippet>161</a>        <span class="macro">assert!</span>(
-<a href=#162 id=162 data-nosnippet>162</a>            cfg.compress_block_size &gt;= cfg.compress_block_sliding_stride
-<a href=#163 id=163 data-nosnippet>163</a>                &amp;&amp; cfg.compress_block_sliding_stride &gt; <span class="number">0
-<a href=#164 id=164 data-nosnippet>164</a>        </span>);
-<a href=#165 id=165 data-nosnippet>165</a>        <span class="macro">assert!</span>(
-<a href=#166 id=166 data-nosnippet>166</a>            cfg.selection_block_size
-<a href=#167 id=167 data-nosnippet>167</a>                .is_multiple_of(cfg.compress_block_sliding_stride),
-<a href=#168 id=168 data-nosnippet>168</a>            <span class="string">"selection_block_size must be divisible by compress_block_sliding_stride"
-<a href=#169 id=169 data-nosnippet>169</a>        </span>);
-<a href=#170 id=170 data-nosnippet>170</a>        <span class="macro">assert!</span>(cfg.num_compressed_mem_kv &gt; <span class="number">0</span>);
-<a href=#171 id=171 data-nosnippet>171</a>        <span class="kw">let </span>(dh, h) = (cfg.dim_head, cfg.heads);
-<a href=#172 id=172 data-nosnippet>172</a>        <span class="kw">let </span>compress_dim = cfg.compress_block_size * dh;
-<a href=#173 id=173 data-nosnippet>173</a>        <span class="kw">let </span>hidden = (cfg.compress_mlp_expand_factor * compress_dim <span class="kw">as </span>f64) <span class="kw">as </span>usize;
-<a href=#174 id=174 data-nosnippet>174</a>        <span class="kw">let </span>zeros = Init::Const(<span class="number">0.0</span>);
-<a href=#175 id=175 data-nosnippet>175</a>        <span class="kw">let </span>block_pos =
-<a href=#176 id=176 data-nosnippet>176</a>            |name: <span class="kw-2">&amp;</span>str| vb.get_with_hints((kv_heads, cfg.compress_block_size, dh), name, zeros);
-<a href=#177 id=177 data-nosnippet>177</a>        <span class="prelude-val">Ok</span>(<span class="self">Self </span>{
-<a href=#178 id=178 data-nosnippet>178</a>            kv_heads,
-<a href=#179 id=179 data-nosnippet>179</a>            scale: (dh <span class="kw">as </span>f64).powf(-<span class="number">0.5</span>),
-<a href=#180 id=180 data-nosnippet>180</a>            norm: cfg
-<a href=#181 id=181 data-nosnippet>181</a>                .norm
-<a href=#182 id=182 data-nosnippet>182</a>                .then(|| {
-<a href=#183 id=183 data-nosnippet>183</a>                    vb.pp(<span class="string">"norm"</span>)
-<a href=#184 id=184 data-nosnippet>184</a>                        .get_with_hints(cfg.dim, <span class="string">"weight"</span>, Init::Const(<span class="number">1.0</span>))
-<a href=#185 id=185 data-nosnippet>185</a>                })
-<a href=#186 id=186 data-nosnippet>186</a>                .transpose()<span class="question-mark">?</span>,
-<a href=#187 id=187 data-nosnippet>187</a>            to_qkv: linear_no_bias(cfg.dim, (h + <span class="number">2 </span>* kv_heads) * dh, vb.pp(<span class="string">"to_qkv"</span>))<span class="question-mark">?</span>,
-<a href=#188 id=188 data-nosnippet>188</a>            rotary: RotaryEmbedding::with_layout(
-<a href=#189 id=189 data-nosnippet>189</a>                dh,
-<a href=#190 id=190 data-nosnippet>190</a>                <span class="number">10_000.0</span>,
-<a href=#191 id=191 data-nosnippet>191</a>                RotaryLayout::Interleaved,
-<a href=#192 id=192 data-nosnippet>192</a>                vb.device(),
-<a href=#193 id=193 data-nosnippet>193</a>            )<span class="question-mark">?</span>,
-<a href=#194 id=194 data-nosnippet>194</a>            compress_mem_kv: vb.get_with_hints(
-<a href=#195 id=195 data-nosnippet>195</a>                (<span class="number">2</span>, kv_heads, cfg.num_compressed_mem_kv, dh),
-<a href=#196 id=196 data-nosnippet>196</a>                <span class="string">"compress_mem_kv"</span>,
-<a href=#197 id=197 data-nosnippet>197</a>                zeros,
-<a href=#198 id=198 data-nosnippet>198</a>            )<span class="question-mark">?</span>,
-<a href=#199 id=199 data-nosnippet>199</a>            k_intrablock: block_pos(<span class="string">"k_intrablock_positions"</span>)<span class="question-mark">?</span>,
-<a href=#200 id=200 data-nosnippet>200</a>            v_intrablock: block_pos(<span class="string">"v_intrablock_positions"</span>)<span class="question-mark">?</span>,
-<a href=#201 id=201 data-nosnippet>201</a>            k_compress: CompressMlp::new(compress_dim, hidden, dh, vb.pp(<span class="string">"k_compress"</span>))<span class="question-mark">?</span>,
-<a href=#202 id=202 data-nosnippet>202</a>            v_compress: CompressMlp::new(compress_dim, hidden, dh, vb.pp(<span class="string">"v_compress"</span>))<span class="question-mark">?</span>,
-<a href=#203 id=203 data-nosnippet>203</a>            to_strategy: linear(cfg.dim, <span class="number">3 </span>* h, vb.pp(<span class="string">"to_strategy_combine"</span>).pp(<span class="string">"0"</span>))<span class="question-mark">?</span>,
-<a href=#204 id=204 data-nosnippet>204</a>            combine_heads: linear_no_bias(h * dh, cfg.dim, vb.pp(<span class="string">"combine_heads"</span>))<span class="question-mark">?</span>,
-<a href=#205 id=205 data-nosnippet>205</a>            cfg,
-<a href=#206 id=206 data-nosnippet>206</a>        })
-<a href=#207 id=207 data-nosnippet>207</a>    }
-<a href=#208 id=208 data-nosnippet>208</a>
-<a href=#209 id=209 data-nosnippet>209</a>    <span class="doccomment">/// Overlapping compression windows of the first `num_blocks * stride` positions:
-<a href=#210 id=210 data-nosnippet>210</a>    /// `(b, kvh, n, d)` → `(b, kvh, w, block * d)` (with intra-block positions added).
-<a href=#211 id=211 data-nosnippet>211</a>    </span><span class="kw">fn </span>compress_windows(
-<a href=#212 id=212 data-nosnippet>212</a>        <span class="kw-2">&amp;</span><span class="self">self</span>,
-<a href=#213 id=213 data-nosnippet>213</a>        t: <span class="kw-2">&amp;</span>Tensor,
-<a href=#214 id=214 data-nosnippet>214</a>        num_blocks: usize,
-<a href=#215 id=215 data-nosnippet>215</a>        positions: <span class="kw-2">&amp;</span>Tensor,
-<a href=#216 id=216 data-nosnippet>216</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;Tensor&gt; {
-<a href=#217 id=217 data-nosnippet>217</a>        <span class="kw">let </span>(b, h, <span class="kw">_</span>, d) = t.dims4()<span class="question-mark">?</span>;
-<a href=#218 id=218 data-nosnippet>218</a>        <span class="kw">let </span>(block, stride) = (
-<a href=#219 id=219 data-nosnippet>219</a>            <span class="self">self</span>.cfg.compress_block_size,
-<a href=#220 id=220 data-nosnippet>220</a>            <span class="self">self</span>.cfg.compress_block_sliding_stride,
-<a href=#221 id=221 data-nosnippet>221</a>        );
-<a href=#222 id=222 data-nosnippet>222</a>        <span class="kw">let </span>padded = t
-<a href=#223 id=223 data-nosnippet>223</a>            .narrow(<span class="number">2</span>, <span class="number">0</span>, num_blocks * stride)<span class="question-mark">?
-<a href=#224 id=224 data-nosnippet>224</a>            </span>.pad_with_zeros(<span class="number">2</span>, block - stride, <span class="number">0</span>)<span class="question-mark">?</span>;
-<a href=#225 id=225 data-nosnippet>225</a>        <span class="kw">let </span>windows: Vec&lt;Tensor&gt; = (<span class="number">0</span>..num_blocks)
-<a href=#226 id=226 data-nosnippet>226</a>            .map(|w| padded.narrow(<span class="number">2</span>, w * stride, block))
-<a href=#227 id=227 data-nosnippet>227</a>            .collect::&lt;<span class="prelude-ty">Result</span>&lt;<span class="kw">_</span>&gt;&gt;()<span class="question-mark">?</span>;
-<a href=#228 id=228 data-nosnippet>228</a>        <span class="kw">let </span>windows = Tensor::stack(<span class="kw-2">&amp;</span>windows, <span class="number">2</span>)<span class="question-mark">?</span>; <span class="comment">// (b, h, w, block, d)
-<a href=#229 id=229 data-nosnippet>229</a>        </span>windows
-<a href=#230 id=230 data-nosnippet>230</a>            .broadcast_add(<span class="kw-2">&amp;</span>positions.unsqueeze(<span class="number">0</span>)<span class="question-mark">?</span>.unsqueeze(<span class="number">2</span>)<span class="question-mark">?</span>)<span class="question-mark">?
-<a href=#231 id=231 data-nosnippet>231</a>            </span>.reshape((b, h, num_blocks, block * d))
-<a href=#232 id=232 data-nosnippet>232</a>    }
-<a href=#233 id=233 data-nosnippet>233</a>}
-<a href=#234 id=234 data-nosnippet>234</a>
-<a href=#235 id=235 data-nosnippet>235</a><span class="kw">impl </span><span class="kw">crate</span>::SelfAttention <span class="kw">for </span>SparseAttention {
-<a href=#236 id=236 data-nosnippet>236</a>    <span class="doccomment">/// Masks are not supported (the PyTorch module has none).
-<a href=#237 id=237 data-nosnippet>237</a>    </span><span class="kw">fn </span>forward(<span class="kw-2">&amp;</span><span class="self">self</span>, x: <span class="kw-2">&amp;</span>Tensor, mask: <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span>Tensor&gt;) -&gt; <span class="prelude-ty">Result</span>&lt;Tensor&gt; {
-<a href=#238 id=238 data-nosnippet>238</a>        <span class="kw">if </span>mask.is_some() {
-<a href=#239 id=239 data-nosnippet>239</a>            <span class="macro">candle_core::bail!</span>(<span class="string">"masking is not supported for native sparse attention"</span>);
-<a href=#240 id=240 data-nosnippet>240</a>        }
-<a href=#241 id=241 data-nosnippet>241</a>        <span class="kw">let </span>cfg = <span class="kw-2">&amp;</span><span class="self">self</span>.cfg;
-<a href=#242 id=242 data-nosnippet>242</a>        <span class="kw">let </span>(b, n, <span class="kw">_</span>) = x.dims3()<span class="question-mark">?</span>;
-<a href=#243 id=243 data-nosnippet>243</a>        <span class="kw">let </span>(h, kvh, dh) = (cfg.heads, <span class="self">self</span>.kv_heads, cfg.dim_head);
-<a href=#244 id=244 data-nosnippet>244</a>        <span class="kw">let </span>groups = h / kvh;
-<a href=#245 id=245 data-nosnippet>245</a>        <span class="kw">let </span>device = x.device();
-<a href=#246 id=246 data-nosnippet>246</a>        <span class="kw">let </span>stride = cfg.compress_block_sliding_stride;
-<a href=#247 id=247 data-nosnippet>247</a>        <span class="kw">let </span>num_compress_blocks = n / stride;
-<a href=#248 id=248 data-nosnippet>248</a>        <span class="kw">let </span>sel_bs = cfg.selection_block_size;
-<a href=#249 id=249 data-nosnippet>249</a>        <span class="kw">let </span>padded_len = n.div_ceil(sel_bs) * sel_bs;
-<a href=#250 id=250 data-nosnippet>250</a>        <span class="kw">let </span>num_fine_blocks = padded_len / sel_bs;
-<a href=#251 id=251 data-nosnippet>251</a>
-<a href=#252 id=252 data-nosnippet>252</a>        <span class="kw">let </span>inp = <span class="kw">match </span><span class="kw-2">&amp;</span><span class="self">self</span>.norm {
-<a href=#253 id=253 data-nosnippet>253</a>            <span class="prelude-val">Some</span>(w) =&gt; {
-<a href=#254 id=254 data-nosnippet>254</a>                <span class="comment">// nn.RMSNorm with eps = f32::EPSILON.
-<a href=#255 id=255 data-nosnippet>255</a>                </span><span class="kw">let </span>ms = x.sqr()<span class="question-mark">?</span>.mean_keepdim(D::Minus1)<span class="question-mark">?</span>;
-<a href=#256 id=256 data-nosnippet>256</a>                x.broadcast_div(<span class="kw-2">&amp;</span>(ms + f32::EPSILON <span class="kw">as </span>f64)<span class="question-mark">?</span>.sqrt()<span class="question-mark">?</span>)<span class="question-mark">?
-<a href=#257 id=257 data-nosnippet>257</a>                    </span>.broadcast_mul(w)<span class="question-mark">?
-<a href=#258 id=258 data-nosnippet>258</a>            </span>}
-<a href=#259 id=259 data-nosnippet>259</a>            <span class="prelude-val">None </span>=&gt; x.clone(),
-<a href=#260 id=260 data-nosnippet>260</a>        };
-<a href=#261 id=261 data-nosnippet>261</a>        <span class="kw">let </span>qkv = <span class="self">self</span>.to_qkv.forward(<span class="kw-2">&amp;</span>inp)<span class="question-mark">?</span>;
-<a href=#262 id=262 data-nosnippet>262</a>        <span class="kw">let </span>q = split_heads(<span class="kw-2">&amp;</span>qkv.narrow(<span class="number">2</span>, <span class="number">0</span>, h * dh)<span class="question-mark">?</span>, h)<span class="question-mark">?</span>;
-<a href=#263 id=263 data-nosnippet>263</a>        <span class="kw">let </span>k = split_heads(<span class="kw-2">&amp;</span>qkv.narrow(<span class="number">2</span>, h * dh, kvh * dh)<span class="question-mark">?</span>, kvh)<span class="question-mark">?</span>;
-<a href=#264 id=264 data-nosnippet>264</a>        <span class="kw">let </span>v = split_heads(<span class="kw-2">&amp;</span>qkv.narrow(<span class="number">2</span>, (h + kvh) * dh, kvh * dh)<span class="question-mark">?</span>, kvh)<span class="question-mark">?</span>;
-<a href=#265 id=265 data-nosnippet>265</a>
-<a href=#266 id=266 data-nosnippet>266</a>        <span class="comment">// 1. Compressed attention.
-<a href=#267 id=267 data-nosnippet>267</a>        </span><span class="kw">let </span>m = cfg.num_compressed_mem_kv;
-<a href=#268 id=268 data-nosnippet>268</a>        <span class="kw">let </span>mem = |i: usize| -&gt; <span class="prelude-ty">Result</span>&lt;Tensor&gt; {
-<a href=#269 id=269 data-nosnippet>269</a>            <span class="self">self</span>.compress_mem_kv
-<a href=#270 id=270 data-nosnippet>270</a>                .get(i)<span class="question-mark">?
-<a href=#271 id=271 data-nosnippet>271</a>                </span>.unsqueeze(<span class="number">0</span>)<span class="question-mark">?
-<a href=#272 id=272 data-nosnippet>272</a>                </span>.broadcast_as((b, kvh, m, dh))
-<a href=#273 id=273 data-nosnippet>273</a>        };
-<a href=#274 id=274 data-nosnippet>274</a>        <span class="kw">let </span>(ck, cv) = <span class="kw">if </span>num_compress_blocks &gt; <span class="number">0 </span>{
-<a href=#275 id=275 data-nosnippet>275</a>            <span class="kw">let </span>ck = <span class="self">self</span>.k_compress.forward(<span class="kw-2">&amp;</span><span class="self">self</span>.compress_windows(
-<a href=#276 id=276 data-nosnippet>276</a>                <span class="kw-2">&amp;</span>k,
-<a href=#277 id=277 data-nosnippet>277</a>                num_compress_blocks,
-<a href=#278 id=278 data-nosnippet>278</a>                <span class="kw-2">&amp;</span><span class="self">self</span>.k_intrablock,
-<a href=#279 id=279 data-nosnippet>279</a>            )<span class="question-mark">?</span>)<span class="question-mark">?</span>;
-<a href=#280 id=280 data-nosnippet>280</a>            <span class="kw">let </span>cv = <span class="self">self</span>.v_compress.forward(<span class="kw-2">&amp;</span><span class="self">self</span>.compress_windows(
-<a href=#281 id=281 data-nosnippet>281</a>                <span class="kw-2">&amp;</span>v,
-<a href=#282 id=282 data-nosnippet>282</a>                num_compress_blocks,
-<a href=#283 id=283 data-nosnippet>283</a>                <span class="kw-2">&amp;</span><span class="self">self</span>.v_intrablock,
-<a href=#284 id=284 data-nosnippet>284</a>            )<span class="question-mark">?</span>)<span class="question-mark">?</span>;
-<a href=#285 id=285 data-nosnippet>285</a>            (
-<a href=#286 id=286 data-nosnippet>286</a>                Tensor::cat(<span class="kw-2">&amp;</span>[<span class="kw-2">&amp;</span>mem(<span class="number">0</span>)<span class="question-mark">?</span>, <span class="kw-2">&amp;</span>ck], <span class="number">2</span>)<span class="question-mark">?</span>,
-<a href=#287 id=287 data-nosnippet>287</a>                Tensor::cat(<span class="kw-2">&amp;</span>[<span class="kw-2">&amp;</span>mem(<span class="number">1</span>)<span class="question-mark">?</span>, <span class="kw-2">&amp;</span>cv], <span class="number">2</span>)<span class="question-mark">?</span>,
-<a href=#288 id=288 data-nosnippet>288</a>            )
-<a href=#289 id=289 data-nosnippet>289</a>        } <span class="kw">else </span>{
-<a href=#290 id=290 data-nosnippet>290</a>            (mem(<span class="number">0</span>)<span class="question-mark">?</span>.contiguous()<span class="question-mark">?</span>, mem(<span class="number">1</span>)<span class="question-mark">?</span>.contiguous()<span class="question-mark">?</span>)
-<a href=#291 id=291 data-nosnippet>291</a>        };
-<a href=#292 id=292 data-nosnippet>292</a>        <span class="kw">let </span>cmask = cfg
-<a href=#293 id=293 data-nosnippet>293</a>            .causal
-<a href=#294 id=294 data-nosnippet>294</a>            .then(|| {
-<a href=#295 id=295 data-nosnippet>295</a>                <span class="comment">// Query i sees compressed block w once the block has ended before i.
-<a href=#296 id=296 data-nosnippet>296</a>                </span><span class="kw">let </span>data: Vec&lt;u8&gt; = (<span class="number">0</span>..n)
-<a href=#297 id=297 data-nosnippet>297</a>                    .flat_map(|i| {
-<a href=#298 id=298 data-nosnippet>298</a>                        (<span class="number">0</span>..m + num_compress_blocks).map(<span class="kw">move </span>|j| {
-<a href=#299 id=299 data-nosnippet>299</a>                            <span class="kw">let </span>end = <span class="kw">if </span>j &lt; m {
-<a href=#300 id=300 data-nosnippet>300</a>                                -<span class="number">1
-<a href=#301 id=301 data-nosnippet>301</a>                            </span>} <span class="kw">else </span>{
-<a href=#302 id=302 data-nosnippet>302</a>                                (((j - m) + <span class="number">1</span>) * stride) <span class="kw">as </span>i64 - <span class="number">1
-<a href=#303 id=303 data-nosnippet>303</a>                            </span>};
-<a href=#304 id=304 data-nosnippet>304</a>                            u8::from(end &lt; i <span class="kw">as </span>i64)
-<a href=#305 id=305 data-nosnippet>305</a>                        })
-<a href=#306 id=306 data-nosnippet>306</a>                    })
-<a href=#307 id=307 data-nosnippet>307</a>                    .collect();
-<a href=#308 id=308 data-nosnippet>308</a>                Tensor::from_vec(data, (<span class="number">1</span>, <span class="number">1</span>, n, m + num_compress_blocks), device)
-<a href=#309 id=309 data-nosnippet>309</a>            })
-<a href=#310 id=310 data-nosnippet>310</a>            .transpose()<span class="question-mark">?</span>;
-<a href=#311 id=311 data-nosnippet>311</a>        <span class="kw">let </span>(compressed_out, csim) = attend_grouped(<span class="kw-2">&amp;</span>q, <span class="kw-2">&amp;</span>ck, <span class="kw-2">&amp;</span>cv, cmask.as_ref(), <span class="self">self</span>.scale)<span class="question-mark">?</span>;
-<a href=#312 id=312 data-nosnippet>312</a>
-<a href=#313 id=313 data-nosnippet>313</a>        <span class="comment">// Rotary for the fine and sliding branches.
-<a href=#314 id=314 data-nosnippet>314</a>        </span><span class="kw">let </span>q = <span class="self">self</span>.rotary.rotate(<span class="kw-2">&amp;</span>q, <span class="number">0</span>)<span class="question-mark">?</span>;
-<a href=#315 id=315 data-nosnippet>315</a>        <span class="kw">let </span>k = <span class="self">self</span>.rotary.rotate(<span class="kw-2">&amp;</span>k, <span class="number">0</span>)<span class="question-mark">?</span>;
-<a href=#316 id=316 data-nosnippet>316</a>
-<a href=#317 id=317 data-nosnippet>317</a>        <span class="comment">// 2. Fine attention over the selected blocks.
-<a href=#318 id=318 data-nosnippet>318</a>        </span><span class="kw">let </span><span class="kw-2">mut </span>importance = csim.narrow(<span class="number">3</span>, m, num_compress_blocks)<span class="question-mark">?</span>; <span class="comment">// (b, h, n, w)
-<a href=#319 id=319 data-nosnippet>319</a>        </span><span class="kw">let </span>(sel_heads, fine_groups) = <span class="kw">if </span>cfg.query_heads_share_selected_kv {
-<a href=#320 id=320 data-nosnippet>320</a>            <span class="kw">let </span>w = importance.dim(<span class="number">3</span>)<span class="question-mark">?</span>;
-<a href=#321 id=321 data-nosnippet>321</a>            importance = importance.reshape((b, kvh, groups, n, w))<span class="question-mark">?</span>.mean(<span class="number">2</span>)<span class="question-mark">?</span>;
-<a href=#322 id=322 data-nosnippet>322</a>            (kvh, groups)
-<a href=#323 id=323 data-nosnippet>323</a>        } <span class="kw">else </span>{
-<a href=#324 id=324 data-nosnippet>324</a>            (h, <span class="number">1</span>)
-<a href=#325 id=325 data-nosnippet>325</a>        };
-<a href=#326 id=326 data-nosnippet>326</a>        <span class="kw">let </span><span class="kw-2">mut </span>num_selected = cfg.num_selected_blocks.min(num_compress_blocks);
-<a href=#327 id=327 data-nosnippet>327</a>        <span class="kw">if </span>num_selected &gt; <span class="number">0 </span>{
-<a href=#328 id=328 data-nosnippet>328</a>            <span class="kw">if </span>stride != sel_bs {
-<a href=#329 id=329 data-nosnippet>329</a>                <span class="kw">let </span>per_fine = sel_bs / stride;
-<a href=#330 id=330 data-nosnippet>330</a>                <span class="kw">let </span>len = importance.dim(<span class="number">3</span>)<span class="question-mark">? </span>/ per_fine * per_fine;
-<a href=#331 id=331 data-nosnippet>331</a>                importance = importance.narrow(<span class="number">3</span>, <span class="number">0</span>, len)<span class="question-mark">?</span>;
-<a href=#332 id=332 data-nosnippet>332</a>                <span class="kw">if </span>len &gt; <span class="number">0 </span>{
-<a href=#333 id=333 data-nosnippet>333</a>                    <span class="kw">let </span>j = len / per_fine;
-<a href=#334 id=334 data-nosnippet>334</a>                    importance = importance
-<a href=#335 id=335 data-nosnippet>335</a>                        .reshape((b, sel_heads, n, j, per_fine))<span class="question-mark">?
-<a href=#336 id=336 data-nosnippet>336</a>                        </span>.mean(<span class="number">4</span>)<span class="question-mark">?</span>;
-<a href=#337 id=337 data-nosnippet>337</a>                    <span class="kw">let </span>diag: Vec&lt;u8&gt; = (<span class="number">0</span>..n)
-<a href=#338 id=338 data-nosnippet>338</a>                        .flat_map(|i| (<span class="number">0</span>..j).map(<span class="kw">move </span>|c| u8::from(i / sel_bs == c)))
-<a href=#339 id=339 data-nosnippet>339</a>                        .collect();
-<a href=#340 id=340 data-nosnippet>340</a>                    <span class="kw">let </span>diag = Tensor::from_vec(diag, (<span class="number">1</span>, <span class="number">1</span>, n, j), device)<span class="question-mark">?</span>;
-<a href=#341 id=341 data-nosnippet>341</a>                    importance = masked_fill(<span class="kw-2">&amp;</span>importance, <span class="kw-2">&amp;</span>diag, -f32::MAX)<span class="question-mark">?</span>;
-<a href=#342 id=342 data-nosnippet>342</a>                }
-<a href=#343 id=343 data-nosnippet>343</a>            }
-<a href=#344 id=344 data-nosnippet>344</a>            <span class="kw">let </span>dummy = Tensor::full(-<span class="number">1e3f32</span>, (b, sel_heads, n, <span class="number">1</span>), device)<span class="question-mark">?</span>;
-<a href=#345 id=345 data-nosnippet>345</a>            <span class="kw">let </span>scores = candle_nn::ops::softmax_last_dim(
-<a href=#346 id=346 data-nosnippet>346</a>                <span class="kw-2">&amp;</span>Tensor::cat(<span class="kw-2">&amp;</span>[<span class="kw-2">&amp;</span>dummy, <span class="kw-2">&amp;</span>importance], <span class="number">3</span>)<span class="question-mark">?</span>.contiguous()<span class="question-mark">?</span>,
-<a href=#347 id=347 data-nosnippet>347</a>            )<span class="question-mark">?</span>;
-<a href=#348 id=348 data-nosnippet>348</a>            importance = scores.narrow(<span class="number">3</span>, <span class="number">1</span>, importance.dim(<span class="number">3</span>)<span class="question-mark">?</span>)<span class="question-mark">?</span>;
-<a href=#349 id=349 data-nosnippet>349</a>        }
-<a href=#350 id=350 data-nosnippet>350</a>        num_selected = num_selected.min(importance.dim(<span class="number">3</span>)<span class="question-mark">?</span>);
-<a href=#351 id=351 data-nosnippet>351</a>
-<a href=#352 id=352 data-nosnippet>352</a>        <span class="kw">let </span>pad = padded_len - n;
-<a href=#353 id=353 data-nosnippet>353</a>        <span class="kw">let </span>pad_seq = |t: <span class="kw-2">&amp;</span>Tensor| t.pad_with_zeros(<span class="number">2</span>, <span class="number">0</span>, pad);
-<a href=#354 id=354 data-nosnippet>354</a>        <span class="kw">let </span>(fq, fk, fv) = (pad_seq(<span class="kw-2">&amp;</span>q)<span class="question-mark">?</span>, pad_seq(<span class="kw-2">&amp;</span>k)<span class="question-mark">?</span>, pad_seq(<span class="kw-2">&amp;</span>v)<span class="question-mark">?</span>);
-<a href=#355 id=355 data-nosnippet>355</a>        <span class="kw">let </span>fine_out = <span class="kw">if </span>num_selected &gt; <span class="number">0 </span>{
-<a href=#356 id=356 data-nosnippet>356</a>            <span class="kw">let </span>order = importance
-<a href=#357 id=357 data-nosnippet>357</a>                .contiguous()<span class="question-mark">?
-<a href=#358 id=358 data-nosnippet>358</a>                </span>.arg_sort_last_dim(<span class="bool-val">false</span>)<span class="question-mark">?
-<a href=#359 id=359 data-nosnippet>359</a>                </span>.narrow(<span class="number">3</span>, <span class="number">0</span>, num_selected)<span class="question-mark">?
-<a href=#360 id=360 data-nosnippet>360</a>                </span>.contiguous()<span class="question-mark">?</span>;
-<a href=#361 id=361 data-nosnippet>361</a>            <span class="kw">let </span>values = importance.contiguous()<span class="question-mark">?</span>.gather(<span class="kw-2">&amp;</span>order, <span class="number">3</span>)<span class="question-mark">?</span>;
-<a href=#362 id=362 data-nosnippet>362</a>            <span class="kw">let </span><span class="kw-2">mut </span>keep = values.gt(<span class="number">1e-10</span>)<span class="question-mark">?</span>; <span class="comment">// (b, sh, n, sel)
-<a href=#363 id=363 data-nosnippet>363</a>            </span><span class="kw">let </span><span class="kw-2">mut </span>indices = order;
-<a href=#364 id=364 data-nosnippet>364</a>            <span class="kw">let </span><span class="kw-2">mut </span>gates = cfg
-<a href=#365 id=365 data-nosnippet>365</a>                .use_diff_topk
-<a href=#366 id=366 data-nosnippet>366</a>                .then(|| -&gt; <span class="prelude-ty">Result</span>&lt;Tensor&gt; {
-<a href=#367 id=367 data-nosnippet>367</a>                    <span class="comment">// straight_through(values, 1.) = values + (1 - values)
-<a href=#368 id=368 data-nosnippet>368</a>                    </span>values.add(<span class="kw-2">&amp;</span>values.affine(-<span class="number">1.0</span>, <span class="number">1.0</span>)<span class="question-mark">?</span>)
-<a href=#369 id=369 data-nosnippet>369</a>                })
-<a href=#370 id=370 data-nosnippet>370</a>                .transpose()<span class="question-mark">?</span>;
-<a href=#371 id=371 data-nosnippet>371</a>            <span class="kw">if </span>pad &gt; <span class="number">0 </span>{
-<a href=#372 id=372 data-nosnippet>372</a>                keep = keep.pad_with_zeros(<span class="number">2</span>, <span class="number">0</span>, pad)<span class="question-mark">?</span>;
-<a href=#373 id=373 data-nosnippet>373</a>                indices = indices.pad_with_zeros(<span class="number">2</span>, <span class="number">0</span>, pad)<span class="question-mark">?</span>;
-<a href=#374 id=374 data-nosnippet>374</a>                gates = gates.map(|g| g.pad_with_zeros(<span class="number">2</span>, <span class="number">0</span>, pad)).transpose()<span class="question-mark">?</span>;
-<a href=#375 id=375 data-nosnippet>375</a>            }
-<a href=#376 id=376 data-nosnippet>376</a>            <span class="kw">let </span>i_len = padded_len;
-<a href=#377 id=377 data-nosnippet>377</a>            <span class="comment">// Keep-mask per selected key: (b, sh, I, S * bs).
-<a href=#378 id=378 data-nosnippet>378</a>            </span><span class="kw">let </span><span class="kw-2">mut </span>sel_blocks = num_selected;
-<a href=#379 id=379 data-nosnippet>379</a>            <span class="kw">let </span>key_keep = <span class="kw">if </span>cfg.causal {
-<a href=#380 id=380 data-nosnippet>380</a>                <span class="kw">let </span>own: Vec&lt;u32&gt; = (<span class="number">0</span>..i_len).map(|i| (i / sel_bs) <span class="kw">as </span>u32).collect();
-<a href=#381 id=381 data-nosnippet>381</a>                <span class="kw">let </span>own = Tensor::from_vec(own, (<span class="number">1</span>, <span class="number">1</span>, i_len, <span class="number">1</span>), device)<span class="question-mark">?
-<a href=#382 id=382 data-nosnippet>382</a>                    </span>.broadcast_as((b, sel_heads, i_len, <span class="number">1</span>))<span class="question-mark">?</span>;
-<a href=#383 id=383 data-nosnippet>383</a>                indices = Tensor::cat(<span class="kw-2">&amp;</span>[<span class="kw-2">&amp;</span>indices, <span class="kw-2">&amp;</span>own.contiguous()<span class="question-mark">?</span>], <span class="number">3</span>)<span class="question-mark">?</span>;
-<a href=#384 id=384 data-nosnippet>384</a>                <span class="comment">// The own block's gate is 1.
-<a href=#385 id=385 data-nosnippet>385</a>                </span><span class="kw">let </span>ones = Tensor::ones((b, sel_heads, i_len, <span class="number">1</span>), DType::F32, device)<span class="question-mark">?</span>;
-<a href=#386 id=386 data-nosnippet>386</a>                gates = gates.map(|g| Tensor::cat(<span class="kw-2">&amp;</span>[<span class="kw-2">&amp;</span>g, <span class="kw-2">&amp;</span>ones], <span class="number">3</span>)).transpose()<span class="question-mark">?</span>;
-<a href=#387 id=387 data-nosnippet>387</a>                sel_blocks += <span class="number">1</span>;
-<a href=#388 id=388 data-nosnippet>388</a>                <span class="kw">let </span>sel_keep = keep
-<a href=#389 id=389 data-nosnippet>389</a>                    .unsqueeze(<span class="number">4</span>)<span class="question-mark">?
-<a href=#390 id=390 data-nosnippet>390</a>                    </span>.broadcast_as((b, sel_heads, i_len, num_selected, sel_bs))<span class="question-mark">?
-<a href=#391 id=391 data-nosnippet>391</a>                    </span>.reshape((b, sel_heads, i_len, num_selected * sel_bs))<span class="question-mark">?</span>;
-<a href=#392 id=392 data-nosnippet>392</a>                <span class="kw">let </span>tril: Vec&lt;u8&gt; = (<span class="number">0</span>..i_len)
-<a href=#393 id=393 data-nosnippet>393</a>                    .flat_map(|i| (<span class="number">0</span>..sel_bs).map(<span class="kw">move </span>|j| u8::from(j &lt;= i % sel_bs)))
-<a href=#394 id=394 data-nosnippet>394</a>                    .collect();
-<a href=#395 id=395 data-nosnippet>395</a>                <span class="kw">let </span>tril = Tensor::from_vec(tril, (<span class="number">1</span>, <span class="number">1</span>, i_len, sel_bs), device)<span class="question-mark">?
-<a href=#396 id=396 data-nosnippet>396</a>                    </span>.broadcast_as((b, sel_heads, i_len, sel_bs))<span class="question-mark">?</span>;
-<a href=#397 id=397 data-nosnippet>397</a>                Tensor::cat(<span class="kw-2">&amp;</span>[<span class="kw-2">&amp;</span>sel_keep, <span class="kw-2">&amp;</span>tril.contiguous()<span class="question-mark">?</span>], <span class="number">3</span>)<span class="question-mark">?
-<a href=#398 id=398 data-nosnippet>398</a>            </span>} <span class="kw">else </span>{
-<a href=#399 id=399 data-nosnippet>399</a>                keep.unsqueeze(<span class="number">4</span>)<span class="question-mark">?
-<a href=#400 id=400 data-nosnippet>400</a>                    </span>.broadcast_as((b, sel_heads, i_len, num_selected, sel_bs))<span class="question-mark">?
-<a href=#401 id=401 data-nosnippet>401</a>                    </span>.reshape((b, sel_heads, i_len, num_selected * sel_bs))<span class="question-mark">?
-<a href=#402 id=402 data-nosnippet>402</a>            </span>};
-<a href=#403 id=403 data-nosnippet>403</a>
-<a href=#404 id=404 data-nosnippet>404</a>            <span class="comment">// Gather the selected blocks for every query: (b, sh, I, S * bs, d).
-<a href=#405 id=405 data-nosnippet>405</a>            </span><span class="kw">let </span>blocks = |t: <span class="kw-2">&amp;</span>Tensor| -&gt; <span class="prelude-ty">Result</span>&lt;Tensor&gt; {
-<a href=#406 id=406 data-nosnippet>406</a>                <span class="kw">let </span>t = <span class="kw">if </span>cfg.query_heads_share_selected_kv {
-<a href=#407 id=407 data-nosnippet>407</a>                    t.clone()
-<a href=#408 id=408 data-nosnippet>408</a>                } <span class="kw">else </span>{
-<a href=#409 id=409 data-nosnippet>409</a>                    repeat_groups(t, groups)<span class="question-mark">?
-<a href=#410 id=410 data-nosnippet>410</a>                </span>};
-<a href=#411 id=411 data-nosnippet>411</a>                t.reshape((b, sel_heads, num_fine_blocks, sel_bs * dh))
-<a href=#412 id=412 data-nosnippet>412</a>            };
-<a href=#413 id=413 data-nosnippet>413</a>            <span class="kw">let </span>idx = indices
-<a href=#414 id=414 data-nosnippet>414</a>                .reshape((b, sel_heads, i_len * sel_blocks, <span class="number">1</span>))<span class="question-mark">?
-<a href=#415 id=415 data-nosnippet>415</a>                </span>.broadcast_as((b, sel_heads, i_len * sel_blocks, sel_bs * dh))<span class="question-mark">?
-<a href=#416 id=416 data-nosnippet>416</a>                </span>.contiguous()<span class="question-mark">?</span>;
-<a href=#417 id=417 data-nosnippet>417</a>            <span class="kw">let </span>gather = |t: <span class="kw-2">&amp;</span>Tensor| -&gt; <span class="prelude-ty">Result</span>&lt;Tensor&gt; {
-<a href=#418 id=418 data-nosnippet>418</a>                blocks(t)<span class="question-mark">?
-<a href=#419 id=419 data-nosnippet>419</a>                    </span>.contiguous()<span class="question-mark">?
-<a href=#420 id=420 data-nosnippet>420</a>                    </span>.gather(<span class="kw-2">&amp;</span>idx, <span class="number">2</span>)<span class="question-mark">?
-<a href=#421 id=421 data-nosnippet>421</a>                    </span>.reshape((b, sel_heads, i_len, sel_blocks, sel_bs, dh))
-<a href=#422 id=422 data-nosnippet>422</a>            };
-<a href=#423 id=423 data-nosnippet>423</a>            <span class="kw">let </span><span class="kw-2">mut </span>gk = gather(<span class="kw-2">&amp;</span>fk)<span class="question-mark">?</span>;
-<a href=#424 id=424 data-nosnippet>424</a>            <span class="kw">let </span>gv = gather(<span class="kw-2">&amp;</span>fv)<span class="question-mark">?</span>;
-<a href=#425 id=425 data-nosnippet>425</a>            <span class="kw">if let </span><span class="prelude-val">Some</span>(g) = <span class="kw-2">&amp;</span>gates {
-<a href=#426 id=426 data-nosnippet>426</a>                gk = gk.broadcast_mul(<span class="kw-2">&amp;</span>g.reshape((b, sel_heads, i_len, sel_blocks, <span class="number">1</span>, <span class="number">1</span>))<span class="question-mark">?</span>)<span class="question-mark">?</span>;
-<a href=#427 id=427 data-nosnippet>427</a>            }
-<a href=#428 id=428 data-nosnippet>428</a>            <span class="kw">let </span>jl = sel_blocks * sel_bs;
-<a href=#429 id=429 data-nosnippet>429</a>            <span class="kw">let </span>gk = gk.reshape((b * sel_heads * i_len, jl, dh))<span class="question-mark">?</span>;
-<a href=#430 id=430 data-nosnippet>430</a>            <span class="kw">let </span>gv = gv.reshape((b * sel_heads * i_len, jl, dh))<span class="question-mark">?</span>;
-<a href=#431 id=431 data-nosnippet>431</a>            <span class="comment">// Queries: (b, sh, fg, I, d) -&gt; (b * sh * I, fg, d).
-<a href=#432 id=432 data-nosnippet>432</a>            </span><span class="kw">let </span>fqg = fq
-<a href=#433 id=433 data-nosnippet>433</a>                .reshape((b, sel_heads, fine_groups, i_len, dh))<span class="question-mark">?
-<a href=#434 id=434 data-nosnippet>434</a>                </span>.permute((<span class="number">0</span>, <span class="number">1</span>, <span class="number">3</span>, <span class="number">2</span>, <span class="number">4</span>))<span class="question-mark">?
-<a href=#435 id=435 data-nosnippet>435</a>                </span>.contiguous()<span class="question-mark">?
-<a href=#436 id=436 data-nosnippet>436</a>                </span>.reshape((b * sel_heads * i_len, fine_groups, dh))<span class="question-mark">?</span>;
-<a href=#437 id=437 data-nosnippet>437</a>            <span class="kw">let </span><span class="kw-2">mut </span>fsim = (mm(<span class="kw-2">&amp;</span>fqg, <span class="kw-2">&amp;</span>gk.t()<span class="question-mark">?</span>)<span class="question-mark">? </span>* <span class="self">self</span>.scale)<span class="question-mark">?</span>; <span class="comment">// (b sh I, fg, J)
-<a href=#438 id=438 data-nosnippet>438</a>            </span><span class="kw">let </span>cond = key_keep.reshape((b * sel_heads * i_len, <span class="number">1</span>, jl))<span class="question-mark">?</span>.eq(<span class="number">0u8</span>)<span class="question-mark">?</span>;
-<a href=#439 id=439 data-nosnippet>439</a>            fsim = masked_fill(<span class="kw-2">&amp;</span>fsim, <span class="kw-2">&amp;</span>cond, -f32::MAX)<span class="question-mark">?</span>;
-<a href=#440 id=440 data-nosnippet>440</a>            <span class="kw">let </span>fattn = candle_nn::ops::softmax_last_dim(<span class="kw-2">&amp;</span>fsim.contiguous()<span class="question-mark">?</span>)<span class="question-mark">?</span>;
-<a href=#441 id=441 data-nosnippet>441</a>            mm(<span class="kw-2">&amp;</span>fattn, <span class="kw-2">&amp;</span>gv)<span class="question-mark">?
-<a href=#442 id=442 data-nosnippet>442</a>                </span>.reshape((b, sel_heads, i_len, fine_groups, dh))<span class="question-mark">?
-<a href=#443 id=443 data-nosnippet>443</a>                </span>.permute((<span class="number">0</span>, <span class="number">1</span>, <span class="number">3</span>, <span class="number">2</span>, <span class="number">4</span>))<span class="question-mark">?
-<a href=#444 id=444 data-nosnippet>444</a>                </span>.contiguous()<span class="question-mark">?
-<a href=#445 id=445 data-nosnippet>445</a>                </span>.reshape((b, h, i_len, dh))<span class="question-mark">?
-<a href=#446 id=446 data-nosnippet>446</a>                </span>.narrow(<span class="number">2</span>, <span class="number">0</span>, n)<span class="question-mark">?
-<a href=#447 id=447 data-nosnippet>447</a>        </span>} <span class="kw">else </span>{
-<a href=#448 id=448 data-nosnippet>448</a>            <span class="comment">// No blocks to select: block-diagonal attention within selection blocks.
-<a href=#449 id=449 data-nosnippet>449</a>            </span><span class="kw">let </span>w = num_fine_blocks;
-<a href=#450 id=450 data-nosnippet>450</a>            <span class="kw">let </span>to_blocks = |t: <span class="kw-2">&amp;</span>Tensor| -&gt; <span class="prelude-ty">Result</span>&lt;Tensor&gt; {
-<a href=#451 id=451 data-nosnippet>451</a>                <span class="kw">let </span>hh = t.dim(<span class="number">1</span>)<span class="question-mark">?</span>;
-<a href=#452 id=452 data-nosnippet>452</a>                t.reshape((b, hh, w, sel_bs, dh))<span class="question-mark">?
-<a href=#453 id=453 data-nosnippet>453</a>                    </span>.transpose(<span class="number">1</span>, <span class="number">2</span>)<span class="question-mark">?
-<a href=#454 id=454 data-nosnippet>454</a>                    </span>.contiguous()<span class="question-mark">?
-<a href=#455 id=455 data-nosnippet>455</a>                    </span>.reshape((b * w, hh, sel_bs, dh))
-<a href=#456 id=456 data-nosnippet>456</a>            };
-<a href=#457 id=457 data-nosnippet>457</a>            <span class="kw">let </span>mask = cfg
-<a href=#458 id=458 data-nosnippet>458</a>                .causal
-<a href=#459 id=459 data-nosnippet>459</a>                .then(|| {
-<a href=#460 id=460 data-nosnippet>460</a>                    <span class="kw">let </span>tril: Vec&lt;u8&gt; = (<span class="number">0</span>..sel_bs)
-<a href=#461 id=461 data-nosnippet>461</a>                        .flat_map(|i| (<span class="number">0</span>..sel_bs).map(<span class="kw">move </span>|j| u8::from(j &lt;= i)))
-<a href=#462 id=462 data-nosnippet>462</a>                        .collect();
-<a href=#463 id=463 data-nosnippet>463</a>                    Tensor::from_vec(tril, (<span class="number">1</span>, <span class="number">1</span>, sel_bs, sel_bs), device)
-<a href=#464 id=464 data-nosnippet>464</a>                })
-<a href=#465 id=465 data-nosnippet>465</a>                .transpose()<span class="question-mark">?</span>;
-<a href=#466 id=466 data-nosnippet>466</a>            <span class="kw">let </span>(out, <span class="kw">_</span>) = attend_grouped(
-<a href=#467 id=467 data-nosnippet>467</a>                <span class="kw-2">&amp;</span>to_blocks(<span class="kw-2">&amp;</span>fq)<span class="question-mark">?</span>,
-<a href=#468 id=468 data-nosnippet>468</a>                <span class="kw-2">&amp;</span>to_blocks(<span class="kw-2">&amp;</span>fk)<span class="question-mark">?</span>,
-<a href=#469 id=469 data-nosnippet>469</a>                <span class="kw-2">&amp;</span>to_blocks(<span class="kw-2">&amp;</span>fv)<span class="question-mark">?</span>,
-<a href=#470 id=470 data-nosnippet>470</a>                mask.as_ref(),
-<a href=#471 id=471 data-nosnippet>471</a>                <span class="self">self</span>.scale,
-<a href=#472 id=472 data-nosnippet>472</a>            )<span class="question-mark">?</span>;
-<a href=#473 id=473 data-nosnippet>473</a>            out.reshape((b, w, h, sel_bs, dh))<span class="question-mark">?
-<a href=#474 id=474 data-nosnippet>474</a>                </span>.transpose(<span class="number">1</span>, <span class="number">2</span>)<span class="question-mark">?
-<a href=#475 id=475 data-nosnippet>475</a>                </span>.contiguous()<span class="question-mark">?
-<a href=#476 id=476 data-nosnippet>476</a>                </span>.reshape((b, h, padded_len, dh))<span class="question-mark">?
-<a href=#477 id=477 data-nosnippet>477</a>                </span>.narrow(<span class="number">2</span>, <span class="number">0</span>, n)<span class="question-mark">?
-<a href=#478 id=478 data-nosnippet>478</a>        </span>};
-<a href=#479 id=479 data-nosnippet>479</a>
-<a href=#480 id=480 data-nosnippet>480</a>        <span class="comment">// 3. Sliding window (exact window size, no extra rotary).
-<a href=#481 id=481 data-nosnippet>481</a>        </span><span class="kw">let </span><span class="kw-2">mut </span>lcfg = LocalAttentionConfig::new(cfg.sliding_window_size, cfg.causal);
-<a href=#482 id=482 data-nosnippet>482</a>        lcfg.exact_windowsize = <span class="bool-val">true</span>;
-<a href=#483 id=483 data-nosnippet>483</a>        <span class="kw">let </span>sliding_out = local_attention(
-<a href=#484 id=484 data-nosnippet>484</a>            <span class="kw-2">&amp;</span>q,
-<a href=#485 id=485 data-nosnippet>485</a>            <span class="kw-2">&amp;</span>repeat_groups(<span class="kw-2">&amp;</span>k, groups)<span class="question-mark">?</span>,
-<a href=#486 id=486 data-nosnippet>486</a>            <span class="kw-2">&amp;</span>repeat_groups(<span class="kw-2">&amp;</span>v, groups)<span class="question-mark">?</span>,
-<a href=#487 id=487 data-nosnippet>487</a>            <span class="prelude-val">None</span>,
-<a href=#488 id=488 data-nosnippet>488</a>            <span class="kw-2">&amp;</span>lcfg,
-<a href=#489 id=489 data-nosnippet>489</a>            <span class="prelude-val">None</span>,
-<a href=#490 id=490 data-nosnippet>490</a>        )<span class="question-mark">?</span>;
-<a href=#491 id=491 data-nosnippet>491</a>
-<a href=#492 id=492 data-nosnippet>492</a>        <span class="comment">// Combine the branches.
-<a href=#493 id=493 data-nosnippet>493</a>        </span><span class="kw">let </span>weights = candle_nn::ops::sigmoid(<span class="kw-2">&amp;</span><span class="self">self</span>.to_strategy.forward(<span class="kw-2">&amp;</span>inp)<span class="question-mark">?</span>)<span class="question-mark">?
-<a href=#494 id=494 data-nosnippet>494</a>            </span>.reshape((b, n, h, <span class="number">3</span>))<span class="question-mark">?
-<a href=#495 id=495 data-nosnippet>495</a>            </span>.permute((<span class="number">3</span>, <span class="number">0</span>, <span class="number">2</span>, <span class="number">1</span>))<span class="question-mark">?
-<a href=#496 id=496 data-nosnippet>496</a>            </span>.unsqueeze(<span class="number">4</span>)<span class="question-mark">?</span>; <span class="comment">// (3, b, h, n, 1)
-<a href=#497 id=497 data-nosnippet>497</a>        </span><span class="kw">let </span>out = ((compressed_out.broadcast_mul(<span class="kw-2">&amp;</span>weights.get(<span class="number">0</span>)<span class="question-mark">?</span>)<span class="question-mark">?
-<a href=#498 id=498 data-nosnippet>498</a>            </span>+ fine_out.broadcast_mul(<span class="kw-2">&amp;</span>weights.get(<span class="number">1</span>)<span class="question-mark">?</span>)<span class="question-mark">?</span>)<span class="question-mark">?
-<a href=#499 id=499 data-nosnippet>499</a>            </span>+ sliding_out.broadcast_mul(<span class="kw-2">&amp;</span>weights.get(<span class="number">2</span>)<span class="question-mark">?</span>)<span class="question-mark">?</span>)<span class="question-mark">?</span>;
-<a href=#500 id=500 data-nosnippet>500</a>        <span class="self">self</span>.combine_heads.forward(<span class="kw-2">&amp;</span>merge_heads(<span class="kw-2">&amp;</span>out)<span class="question-mark">?</span>)
-<a href=#501 id=501 data-nosnippet>501</a>    }
-<a href=#502 id=502 data-nosnippet>502</a>}
+<a href=#157 id=157 data-nosnippet>157</a>        <span class="kw">if </span>cfg.heads == <span class="number">0 </span>|| kv_heads == <span class="number">0 </span>|| cfg.dim_head == <span class="number">0 </span>{
+<a href=#158 id=158 data-nosnippet>158</a>            <span class="macro">candle_core::bail!</span>(
+<a href=#159 id=159 data-nosnippet>159</a>                <span class="string">"heads ({}), kv_heads ({kv_heads}), and dim_head ({}) must be &gt; 0"</span>,
+<a href=#160 id=160 data-nosnippet>160</a>                cfg.heads,
+<a href=#161 id=161 data-nosnippet>161</a>                cfg.dim_head
+<a href=#162 id=162 data-nosnippet>162</a>            );
+<a href=#163 id=163 data-nosnippet>163</a>        }
+<a href=#164 id=164 data-nosnippet>164</a>        <span class="kw">if </span>!cfg.heads.is_multiple_of(kv_heads) {
+<a href=#165 id=165 data-nosnippet>165</a>            <span class="macro">candle_core::bail!</span>(
+<a href=#166 id=166 data-nosnippet>166</a>                <span class="string">"heads ({}) must be divisible by kv_heads ({kv_heads})"</span>,
+<a href=#167 id=167 data-nosnippet>167</a>                cfg.heads
+<a href=#168 id=168 data-nosnippet>168</a>            );
+<a href=#169 id=169 data-nosnippet>169</a>        }
+<a href=#170 id=170 data-nosnippet>170</a>        <span class="kw">if </span>cfg.compress_block_sliding_stride == <span class="number">0
+<a href=#171 id=171 data-nosnippet>171</a>            </span>|| cfg.compress_block_size &lt; cfg.compress_block_sliding_stride
+<a href=#172 id=172 data-nosnippet>172</a>        {
+<a href=#173 id=173 data-nosnippet>173</a>            <span class="macro">candle_core::bail!</span>(
+<a href=#174 id=174 data-nosnippet>174</a>                <span class="string">"compress_block_size ({}) must be &gt;= compress_block_sliding_stride ({}) &gt; 0"</span>,
+<a href=#175 id=175 data-nosnippet>175</a>                cfg.compress_block_size,
+<a href=#176 id=176 data-nosnippet>176</a>                cfg.compress_block_sliding_stride
+<a href=#177 id=177 data-nosnippet>177</a>            );
+<a href=#178 id=178 data-nosnippet>178</a>        }
+<a href=#179 id=179 data-nosnippet>179</a>        <span class="kw">if </span>cfg.selection_block_size == <span class="number">0
+<a href=#180 id=180 data-nosnippet>180</a>            </span>|| !cfg
+<a href=#181 id=181 data-nosnippet>181</a>                .selection_block_size
+<a href=#182 id=182 data-nosnippet>182</a>                .is_multiple_of(cfg.compress_block_sliding_stride)
+<a href=#183 id=183 data-nosnippet>183</a>        {
+<a href=#184 id=184 data-nosnippet>184</a>            <span class="macro">candle_core::bail!</span>(
+<a href=#185 id=185 data-nosnippet>185</a>                <span class="string">"selection_block_size ({}) must be a positive multiple of compress_block_sliding_stride ({})"</span>,
+<a href=#186 id=186 data-nosnippet>186</a>                cfg.selection_block_size,
+<a href=#187 id=187 data-nosnippet>187</a>                cfg.compress_block_sliding_stride
+<a href=#188 id=188 data-nosnippet>188</a>            );
+<a href=#189 id=189 data-nosnippet>189</a>        }
+<a href=#190 id=190 data-nosnippet>190</a>        <span class="kw">if </span>cfg.num_compressed_mem_kv == <span class="number">0 </span>{
+<a href=#191 id=191 data-nosnippet>191</a>            <span class="macro">candle_core::bail!</span>(<span class="string">"num_compressed_mem_kv must be &gt; 0"</span>);
+<a href=#192 id=192 data-nosnippet>192</a>        }
+<a href=#193 id=193 data-nosnippet>193</a>        <span class="kw">let </span>(dh, h) = (cfg.dim_head, cfg.heads);
+<a href=#194 id=194 data-nosnippet>194</a>        <span class="kw">let </span>compress_dim = cfg.compress_block_size * dh;
+<a href=#195 id=195 data-nosnippet>195</a>        <span class="kw">let </span>hidden = (cfg.compress_mlp_expand_factor * compress_dim <span class="kw">as </span>f64) <span class="kw">as </span>usize;
+<a href=#196 id=196 data-nosnippet>196</a>        <span class="kw">let </span>zeros = Init::Const(<span class="number">0.0</span>);
+<a href=#197 id=197 data-nosnippet>197</a>        <span class="kw">let </span>block_pos =
+<a href=#198 id=198 data-nosnippet>198</a>            |name: <span class="kw-2">&amp;</span>str| vb.get_with_hints((kv_heads, cfg.compress_block_size, dh), name, zeros);
+<a href=#199 id=199 data-nosnippet>199</a>        <span class="prelude-val">Ok</span>(<span class="self">Self </span>{
+<a href=#200 id=200 data-nosnippet>200</a>            kv_heads,
+<a href=#201 id=201 data-nosnippet>201</a>            scale: (dh <span class="kw">as </span>f64).powf(-<span class="number">0.5</span>),
+<a href=#202 id=202 data-nosnippet>202</a>            norm: cfg
+<a href=#203 id=203 data-nosnippet>203</a>                .norm
+<a href=#204 id=204 data-nosnippet>204</a>                .then(|| {
+<a href=#205 id=205 data-nosnippet>205</a>                    vb.pp(<span class="string">"norm"</span>)
+<a href=#206 id=206 data-nosnippet>206</a>                        .get_with_hints(cfg.dim, <span class="string">"weight"</span>, Init::Const(<span class="number">1.0</span>))
+<a href=#207 id=207 data-nosnippet>207</a>                })
+<a href=#208 id=208 data-nosnippet>208</a>                .transpose()<span class="question-mark">?</span>,
+<a href=#209 id=209 data-nosnippet>209</a>            to_qkv: linear_no_bias(cfg.dim, (h + <span class="number">2 </span>* kv_heads) * dh, vb.pp(<span class="string">"to_qkv"</span>))<span class="question-mark">?</span>,
+<a href=#210 id=210 data-nosnippet>210</a>            rotary: RotaryEmbedding::with_layout(
+<a href=#211 id=211 data-nosnippet>211</a>                dh,
+<a href=#212 id=212 data-nosnippet>212</a>                <span class="number">10_000.0</span>,
+<a href=#213 id=213 data-nosnippet>213</a>                RotaryLayout::Interleaved,
+<a href=#214 id=214 data-nosnippet>214</a>                vb.device(),
+<a href=#215 id=215 data-nosnippet>215</a>            )<span class="question-mark">?</span>,
+<a href=#216 id=216 data-nosnippet>216</a>            compress_mem_kv: vb.get_with_hints(
+<a href=#217 id=217 data-nosnippet>217</a>                (<span class="number">2</span>, kv_heads, cfg.num_compressed_mem_kv, dh),
+<a href=#218 id=218 data-nosnippet>218</a>                <span class="string">"compress_mem_kv"</span>,
+<a href=#219 id=219 data-nosnippet>219</a>                zeros,
+<a href=#220 id=220 data-nosnippet>220</a>            )<span class="question-mark">?</span>,
+<a href=#221 id=221 data-nosnippet>221</a>            k_intrablock: block_pos(<span class="string">"k_intrablock_positions"</span>)<span class="question-mark">?</span>,
+<a href=#222 id=222 data-nosnippet>222</a>            v_intrablock: block_pos(<span class="string">"v_intrablock_positions"</span>)<span class="question-mark">?</span>,
+<a href=#223 id=223 data-nosnippet>223</a>            k_compress: CompressMlp::new(compress_dim, hidden, dh, vb.pp(<span class="string">"k_compress"</span>))<span class="question-mark">?</span>,
+<a href=#224 id=224 data-nosnippet>224</a>            v_compress: CompressMlp::new(compress_dim, hidden, dh, vb.pp(<span class="string">"v_compress"</span>))<span class="question-mark">?</span>,
+<a href=#225 id=225 data-nosnippet>225</a>            to_strategy: linear(cfg.dim, <span class="number">3 </span>* h, vb.pp(<span class="string">"to_strategy_combine"</span>).pp(<span class="string">"0"</span>))<span class="question-mark">?</span>,
+<a href=#226 id=226 data-nosnippet>226</a>            combine_heads: linear_no_bias(h * dh, cfg.dim, vb.pp(<span class="string">"combine_heads"</span>))<span class="question-mark">?</span>,
+<a href=#227 id=227 data-nosnippet>227</a>            cfg,
+<a href=#228 id=228 data-nosnippet>228</a>        })
+<a href=#229 id=229 data-nosnippet>229</a>    }
+<a href=#230 id=230 data-nosnippet>230</a>
+<a href=#231 id=231 data-nosnippet>231</a>    <span class="doccomment">/// Overlapping compression windows of the first `num_blocks * stride` positions:
+<a href=#232 id=232 data-nosnippet>232</a>    /// `(b, kvh, n, d)` → `(b, kvh, w, block * d)` (with intra-block positions added).
+<a href=#233 id=233 data-nosnippet>233</a>    </span><span class="kw">fn </span>compress_windows(
+<a href=#234 id=234 data-nosnippet>234</a>        <span class="kw-2">&amp;</span><span class="self">self</span>,
+<a href=#235 id=235 data-nosnippet>235</a>        t: <span class="kw-2">&amp;</span>Tensor,
+<a href=#236 id=236 data-nosnippet>236</a>        num_blocks: usize,
+<a href=#237 id=237 data-nosnippet>237</a>        positions: <span class="kw-2">&amp;</span>Tensor,
+<a href=#238 id=238 data-nosnippet>238</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;Tensor&gt; {
+<a href=#239 id=239 data-nosnippet>239</a>        <span class="kw">let </span>(b, h, <span class="kw">_</span>, d) = t.dims4()<span class="question-mark">?</span>;
+<a href=#240 id=240 data-nosnippet>240</a>        <span class="kw">let </span>(block, stride) = (
+<a href=#241 id=241 data-nosnippet>241</a>            <span class="self">self</span>.cfg.compress_block_size,
+<a href=#242 id=242 data-nosnippet>242</a>            <span class="self">self</span>.cfg.compress_block_sliding_stride,
+<a href=#243 id=243 data-nosnippet>243</a>        );
+<a href=#244 id=244 data-nosnippet>244</a>        <span class="kw">let </span>padded = t
+<a href=#245 id=245 data-nosnippet>245</a>            .narrow(<span class="number">2</span>, <span class="number">0</span>, num_blocks * stride)<span class="question-mark">?
+<a href=#246 id=246 data-nosnippet>246</a>            </span>.pad_with_zeros(<span class="number">2</span>, block - stride, <span class="number">0</span>)<span class="question-mark">?</span>;
+<a href=#247 id=247 data-nosnippet>247</a>        <span class="kw">let </span>windows: Vec&lt;Tensor&gt; = (<span class="number">0</span>..num_blocks)
+<a href=#248 id=248 data-nosnippet>248</a>            .map(|w| padded.narrow(<span class="number">2</span>, w * stride, block))
+<a href=#249 id=249 data-nosnippet>249</a>            .collect::&lt;<span class="prelude-ty">Result</span>&lt;<span class="kw">_</span>&gt;&gt;()<span class="question-mark">?</span>;
+<a href=#250 id=250 data-nosnippet>250</a>        <span class="kw">let </span>windows = Tensor::stack(<span class="kw-2">&amp;</span>windows, <span class="number">2</span>)<span class="question-mark">?</span>; <span class="comment">// (b, h, w, block, d)
+<a href=#251 id=251 data-nosnippet>251</a>        </span>windows
+<a href=#252 id=252 data-nosnippet>252</a>            .broadcast_add(<span class="kw-2">&amp;</span>positions.unsqueeze(<span class="number">0</span>)<span class="question-mark">?</span>.unsqueeze(<span class="number">2</span>)<span class="question-mark">?</span>)<span class="question-mark">?
+<a href=#253 id=253 data-nosnippet>253</a>            </span>.reshape((b, h, num_blocks, block * d))
+<a href=#254 id=254 data-nosnippet>254</a>    }
+<a href=#255 id=255 data-nosnippet>255</a>}
+<a href=#256 id=256 data-nosnippet>256</a>
+<a href=#257 id=257 data-nosnippet>257</a><span class="kw">impl </span><span class="kw">crate</span>::SelfAttention <span class="kw">for </span>SparseAttention {
+<a href=#258 id=258 data-nosnippet>258</a>    <span class="doccomment">/// Masks are not supported (the PyTorch module has none).
+<a href=#259 id=259 data-nosnippet>259</a>    </span><span class="kw">fn </span>forward(<span class="kw-2">&amp;</span><span class="self">self</span>, x: <span class="kw-2">&amp;</span>Tensor, mask: <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span>Tensor&gt;) -&gt; <span class="prelude-ty">Result</span>&lt;Tensor&gt; {
+<a href=#260 id=260 data-nosnippet>260</a>        <span class="kw">if </span>mask.is_some() {
+<a href=#261 id=261 data-nosnippet>261</a>            <span class="macro">candle_core::bail!</span>(<span class="string">"masking is not supported for native sparse attention"</span>);
+<a href=#262 id=262 data-nosnippet>262</a>        }
+<a href=#263 id=263 data-nosnippet>263</a>        <span class="kw">let </span>cfg = <span class="kw-2">&amp;</span><span class="self">self</span>.cfg;
+<a href=#264 id=264 data-nosnippet>264</a>        <span class="kw">let </span>(b, n, <span class="kw">_</span>) = x.dims3()<span class="question-mark">?</span>;
+<a href=#265 id=265 data-nosnippet>265</a>        <span class="kw">let </span>(h, kvh, dh) = (cfg.heads, <span class="self">self</span>.kv_heads, cfg.dim_head);
+<a href=#266 id=266 data-nosnippet>266</a>        <span class="kw">let </span>groups = h / kvh;
+<a href=#267 id=267 data-nosnippet>267</a>        <span class="kw">let </span>device = x.device();
+<a href=#268 id=268 data-nosnippet>268</a>        <span class="kw">let </span>stride = cfg.compress_block_sliding_stride;
+<a href=#269 id=269 data-nosnippet>269</a>        <span class="kw">let </span>num_compress_blocks = n / stride;
+<a href=#270 id=270 data-nosnippet>270</a>        <span class="kw">let </span>sel_bs = cfg.selection_block_size;
+<a href=#271 id=271 data-nosnippet>271</a>        <span class="kw">let </span>padded_len = n.div_ceil(sel_bs) * sel_bs;
+<a href=#272 id=272 data-nosnippet>272</a>        <span class="kw">let </span>num_fine_blocks = padded_len / sel_bs;
+<a href=#273 id=273 data-nosnippet>273</a>
+<a href=#274 id=274 data-nosnippet>274</a>        <span class="kw">let </span>inp = <span class="kw">match </span><span class="kw-2">&amp;</span><span class="self">self</span>.norm {
+<a href=#275 id=275 data-nosnippet>275</a>            <span class="prelude-val">Some</span>(w) =&gt; {
+<a href=#276 id=276 data-nosnippet>276</a>                <span class="comment">// nn.RMSNorm with eps = f32::EPSILON.
+<a href=#277 id=277 data-nosnippet>277</a>                </span><span class="kw">let </span>ms = x.sqr()<span class="question-mark">?</span>.mean_keepdim(D::Minus1)<span class="question-mark">?</span>;
+<a href=#278 id=278 data-nosnippet>278</a>                x.broadcast_div(<span class="kw-2">&amp;</span>(ms + f32::EPSILON <span class="kw">as </span>f64)<span class="question-mark">?</span>.sqrt()<span class="question-mark">?</span>)<span class="question-mark">?
+<a href=#279 id=279 data-nosnippet>279</a>                    </span>.broadcast_mul(w)<span class="question-mark">?
+<a href=#280 id=280 data-nosnippet>280</a>            </span>}
+<a href=#281 id=281 data-nosnippet>281</a>            <span class="prelude-val">None </span>=&gt; x.clone(),
+<a href=#282 id=282 data-nosnippet>282</a>        };
+<a href=#283 id=283 data-nosnippet>283</a>        <span class="kw">let </span>qkv = <span class="self">self</span>.to_qkv.forward(<span class="kw-2">&amp;</span>inp)<span class="question-mark">?</span>;
+<a href=#284 id=284 data-nosnippet>284</a>        <span class="kw">let </span>q = split_heads(<span class="kw-2">&amp;</span>qkv.narrow(<span class="number">2</span>, <span class="number">0</span>, h * dh)<span class="question-mark">?</span>, h)<span class="question-mark">?</span>;
+<a href=#285 id=285 data-nosnippet>285</a>        <span class="kw">let </span>k = split_heads(<span class="kw-2">&amp;</span>qkv.narrow(<span class="number">2</span>, h * dh, kvh * dh)<span class="question-mark">?</span>, kvh)<span class="question-mark">?</span>;
+<a href=#286 id=286 data-nosnippet>286</a>        <span class="kw">let </span>v = split_heads(<span class="kw-2">&amp;</span>qkv.narrow(<span class="number">2</span>, (h + kvh) * dh, kvh * dh)<span class="question-mark">?</span>, kvh)<span class="question-mark">?</span>;
+<a href=#287 id=287 data-nosnippet>287</a>
+<a href=#288 id=288 data-nosnippet>288</a>        <span class="comment">// 1. Compressed attention.
+<a href=#289 id=289 data-nosnippet>289</a>        </span><span class="kw">let </span>m = cfg.num_compressed_mem_kv;
+<a href=#290 id=290 data-nosnippet>290</a>        <span class="kw">let </span>mem = |i: usize| -&gt; <span class="prelude-ty">Result</span>&lt;Tensor&gt; {
+<a href=#291 id=291 data-nosnippet>291</a>            <span class="self">self</span>.compress_mem_kv
+<a href=#292 id=292 data-nosnippet>292</a>                .get(i)<span class="question-mark">?
+<a href=#293 id=293 data-nosnippet>293</a>                </span>.unsqueeze(<span class="number">0</span>)<span class="question-mark">?
+<a href=#294 id=294 data-nosnippet>294</a>                </span>.broadcast_as((b, kvh, m, dh))
+<a href=#295 id=295 data-nosnippet>295</a>        };
+<a href=#296 id=296 data-nosnippet>296</a>        <span class="kw">let </span>(ck, cv) = <span class="kw">if </span>num_compress_blocks &gt; <span class="number">0 </span>{
+<a href=#297 id=297 data-nosnippet>297</a>            <span class="kw">let </span>ck = <span class="self">self</span>.k_compress.forward(<span class="kw-2">&amp;</span><span class="self">self</span>.compress_windows(
+<a href=#298 id=298 data-nosnippet>298</a>                <span class="kw-2">&amp;</span>k,
+<a href=#299 id=299 data-nosnippet>299</a>                num_compress_blocks,
+<a href=#300 id=300 data-nosnippet>300</a>                <span class="kw-2">&amp;</span><span class="self">self</span>.k_intrablock,
+<a href=#301 id=301 data-nosnippet>301</a>            )<span class="question-mark">?</span>)<span class="question-mark">?</span>;
+<a href=#302 id=302 data-nosnippet>302</a>            <span class="kw">let </span>cv = <span class="self">self</span>.v_compress.forward(<span class="kw-2">&amp;</span><span class="self">self</span>.compress_windows(
+<a href=#303 id=303 data-nosnippet>303</a>                <span class="kw-2">&amp;</span>v,
+<a href=#304 id=304 data-nosnippet>304</a>                num_compress_blocks,
+<a href=#305 id=305 data-nosnippet>305</a>                <span class="kw-2">&amp;</span><span class="self">self</span>.v_intrablock,
+<a href=#306 id=306 data-nosnippet>306</a>            )<span class="question-mark">?</span>)<span class="question-mark">?</span>;
+<a href=#307 id=307 data-nosnippet>307</a>            (
+<a href=#308 id=308 data-nosnippet>308</a>                Tensor::cat(<span class="kw-2">&amp;</span>[<span class="kw-2">&amp;</span>mem(<span class="number">0</span>)<span class="question-mark">?</span>, <span class="kw-2">&amp;</span>ck], <span class="number">2</span>)<span class="question-mark">?</span>,
+<a href=#309 id=309 data-nosnippet>309</a>                Tensor::cat(<span class="kw-2">&amp;</span>[<span class="kw-2">&amp;</span>mem(<span class="number">1</span>)<span class="question-mark">?</span>, <span class="kw-2">&amp;</span>cv], <span class="number">2</span>)<span class="question-mark">?</span>,
+<a href=#310 id=310 data-nosnippet>310</a>            )
+<a href=#311 id=311 data-nosnippet>311</a>        } <span class="kw">else </span>{
+<a href=#312 id=312 data-nosnippet>312</a>            (mem(<span class="number">0</span>)<span class="question-mark">?</span>.contiguous()<span class="question-mark">?</span>, mem(<span class="number">1</span>)<span class="question-mark">?</span>.contiguous()<span class="question-mark">?</span>)
+<a href=#313 id=313 data-nosnippet>313</a>        };
+<a href=#314 id=314 data-nosnippet>314</a>        <span class="kw">let </span>cmask = cfg
+<a href=#315 id=315 data-nosnippet>315</a>            .causal
+<a href=#316 id=316 data-nosnippet>316</a>            .then(|| {
+<a href=#317 id=317 data-nosnippet>317</a>                <span class="comment">// Query i sees compressed block w once the block has ended before i.
+<a href=#318 id=318 data-nosnippet>318</a>                </span><span class="kw">let </span>data: Vec&lt;u8&gt; = (<span class="number">0</span>..n)
+<a href=#319 id=319 data-nosnippet>319</a>                    .flat_map(|i| {
+<a href=#320 id=320 data-nosnippet>320</a>                        (<span class="number">0</span>..m + num_compress_blocks).map(<span class="kw">move </span>|j| {
+<a href=#321 id=321 data-nosnippet>321</a>                            <span class="kw">let </span>end = <span class="kw">if </span>j &lt; m {
+<a href=#322 id=322 data-nosnippet>322</a>                                -<span class="number">1
+<a href=#323 id=323 data-nosnippet>323</a>                            </span>} <span class="kw">else </span>{
+<a href=#324 id=324 data-nosnippet>324</a>                                (((j - m) + <span class="number">1</span>) * stride) <span class="kw">as </span>i64 - <span class="number">1
+<a href=#325 id=325 data-nosnippet>325</a>                            </span>};
+<a href=#326 id=326 data-nosnippet>326</a>                            u8::from(end &lt; i <span class="kw">as </span>i64)
+<a href=#327 id=327 data-nosnippet>327</a>                        })
+<a href=#328 id=328 data-nosnippet>328</a>                    })
+<a href=#329 id=329 data-nosnippet>329</a>                    .collect();
+<a href=#330 id=330 data-nosnippet>330</a>                Tensor::from_vec(data, (<span class="number">1</span>, <span class="number">1</span>, n, m + num_compress_blocks), device)
+<a href=#331 id=331 data-nosnippet>331</a>            })
+<a href=#332 id=332 data-nosnippet>332</a>            .transpose()<span class="question-mark">?</span>;
+<a href=#333 id=333 data-nosnippet>333</a>        <span class="kw">let </span>(compressed_out, csim) = attend_grouped(<span class="kw-2">&amp;</span>q, <span class="kw-2">&amp;</span>ck, <span class="kw-2">&amp;</span>cv, cmask.as_ref(), <span class="self">self</span>.scale)<span class="question-mark">?</span>;
+<a href=#334 id=334 data-nosnippet>334</a>
+<a href=#335 id=335 data-nosnippet>335</a>        <span class="comment">// Rotary for the fine and sliding branches.
+<a href=#336 id=336 data-nosnippet>336</a>        </span><span class="kw">let </span>q = <span class="self">self</span>.rotary.rotate(<span class="kw-2">&amp;</span>q, <span class="number">0</span>)<span class="question-mark">?</span>;
+<a href=#337 id=337 data-nosnippet>337</a>        <span class="kw">let </span>k = <span class="self">self</span>.rotary.rotate(<span class="kw-2">&amp;</span>k, <span class="number">0</span>)<span class="question-mark">?</span>;
+<a href=#338 id=338 data-nosnippet>338</a>
+<a href=#339 id=339 data-nosnippet>339</a>        <span class="comment">// 2. Fine attention over the selected blocks.
+<a href=#340 id=340 data-nosnippet>340</a>        </span><span class="kw">let </span><span class="kw-2">mut </span>importance = csim.narrow(<span class="number">3</span>, m, num_compress_blocks)<span class="question-mark">?</span>; <span class="comment">// (b, h, n, w)
+<a href=#341 id=341 data-nosnippet>341</a>        </span><span class="kw">let </span>(sel_heads, fine_groups) = <span class="kw">if </span>cfg.query_heads_share_selected_kv {
+<a href=#342 id=342 data-nosnippet>342</a>            <span class="kw">let </span>w = importance.dim(<span class="number">3</span>)<span class="question-mark">?</span>;
+<a href=#343 id=343 data-nosnippet>343</a>            importance = importance.reshape((b, kvh, groups, n, w))<span class="question-mark">?</span>.mean(<span class="number">2</span>)<span class="question-mark">?</span>;
+<a href=#344 id=344 data-nosnippet>344</a>            (kvh, groups)
+<a href=#345 id=345 data-nosnippet>345</a>        } <span class="kw">else </span>{
+<a href=#346 id=346 data-nosnippet>346</a>            (h, <span class="number">1</span>)
+<a href=#347 id=347 data-nosnippet>347</a>        };
+<a href=#348 id=348 data-nosnippet>348</a>        <span class="kw">let </span><span class="kw-2">mut </span>num_selected = cfg.num_selected_blocks.min(num_compress_blocks);
+<a href=#349 id=349 data-nosnippet>349</a>        <span class="kw">if </span>num_selected &gt; <span class="number">0 </span>{
+<a href=#350 id=350 data-nosnippet>350</a>            <span class="kw">if </span>stride != sel_bs {
+<a href=#351 id=351 data-nosnippet>351</a>                <span class="kw">let </span>per_fine = sel_bs / stride;
+<a href=#352 id=352 data-nosnippet>352</a>                <span class="kw">let </span>len = importance.dim(<span class="number">3</span>)<span class="question-mark">? </span>/ per_fine * per_fine;
+<a href=#353 id=353 data-nosnippet>353</a>                importance = importance.narrow(<span class="number">3</span>, <span class="number">0</span>, len)<span class="question-mark">?</span>;
+<a href=#354 id=354 data-nosnippet>354</a>                <span class="kw">if </span>len &gt; <span class="number">0 </span>{
+<a href=#355 id=355 data-nosnippet>355</a>                    <span class="kw">let </span>j = len / per_fine;
+<a href=#356 id=356 data-nosnippet>356</a>                    importance = importance
+<a href=#357 id=357 data-nosnippet>357</a>                        .reshape((b, sel_heads, n, j, per_fine))<span class="question-mark">?
+<a href=#358 id=358 data-nosnippet>358</a>                        </span>.mean(<span class="number">4</span>)<span class="question-mark">?</span>;
+<a href=#359 id=359 data-nosnippet>359</a>                    <span class="kw">let </span>diag: Vec&lt;u8&gt; = (<span class="number">0</span>..n)
+<a href=#360 id=360 data-nosnippet>360</a>                        .flat_map(|i| (<span class="number">0</span>..j).map(<span class="kw">move </span>|c| u8::from(i / sel_bs == c)))
+<a href=#361 id=361 data-nosnippet>361</a>                        .collect();
+<a href=#362 id=362 data-nosnippet>362</a>                    <span class="kw">let </span>diag = Tensor::from_vec(diag, (<span class="number">1</span>, <span class="number">1</span>, n, j), device)<span class="question-mark">?</span>;
+<a href=#363 id=363 data-nosnippet>363</a>                    importance = masked_fill(<span class="kw-2">&amp;</span>importance, <span class="kw-2">&amp;</span>diag, -f32::MAX)<span class="question-mark">?</span>;
+<a href=#364 id=364 data-nosnippet>364</a>                }
+<a href=#365 id=365 data-nosnippet>365</a>            }
+<a href=#366 id=366 data-nosnippet>366</a>            <span class="kw">let </span>dummy = Tensor::full(-<span class="number">1e3f32</span>, (b, sel_heads, n, <span class="number">1</span>), device)<span class="question-mark">?
+<a href=#367 id=367 data-nosnippet>367</a>                </span>.to_dtype(importance.dtype())<span class="question-mark">?</span>;
+<a href=#368 id=368 data-nosnippet>368</a>            <span class="kw">let </span>scores = softmax_last_dim_f32(<span class="kw-2">&amp;</span>Tensor::cat(<span class="kw-2">&amp;</span>[<span class="kw-2">&amp;</span>dummy, <span class="kw-2">&amp;</span>importance], <span class="number">3</span>)<span class="question-mark">?</span>)<span class="question-mark">?</span>;
+<a href=#369 id=369 data-nosnippet>369</a>            importance = scores.narrow(<span class="number">3</span>, <span class="number">1</span>, importance.dim(<span class="number">3</span>)<span class="question-mark">?</span>)<span class="question-mark">?</span>;
+<a href=#370 id=370 data-nosnippet>370</a>        }
+<a href=#371 id=371 data-nosnippet>371</a>        num_selected = num_selected.min(importance.dim(<span class="number">3</span>)<span class="question-mark">?</span>);
+<a href=#372 id=372 data-nosnippet>372</a>
+<a href=#373 id=373 data-nosnippet>373</a>        <span class="kw">let </span>pad = padded_len - n;
+<a href=#374 id=374 data-nosnippet>374</a>        <span class="kw">let </span>pad_seq = |t: <span class="kw-2">&amp;</span>Tensor| t.pad_with_zeros(<span class="number">2</span>, <span class="number">0</span>, pad);
+<a href=#375 id=375 data-nosnippet>375</a>        <span class="kw">let </span>(fq, fk, fv) = (pad_seq(<span class="kw-2">&amp;</span>q)<span class="question-mark">?</span>, pad_seq(<span class="kw-2">&amp;</span>k)<span class="question-mark">?</span>, pad_seq(<span class="kw-2">&amp;</span>v)<span class="question-mark">?</span>);
+<a href=#376 id=376 data-nosnippet>376</a>        <span class="kw">let </span>fine_out = <span class="kw">if </span>num_selected &gt; <span class="number">0 </span>{
+<a href=#377 id=377 data-nosnippet>377</a>            <span class="kw">let </span>order = importance
+<a href=#378 id=378 data-nosnippet>378</a>                .contiguous()<span class="question-mark">?
+<a href=#379 id=379 data-nosnippet>379</a>                </span>.arg_sort_last_dim(<span class="bool-val">false</span>)<span class="question-mark">?
+<a href=#380 id=380 data-nosnippet>380</a>                </span>.narrow(<span class="number">3</span>, <span class="number">0</span>, num_selected)<span class="question-mark">?
+<a href=#381 id=381 data-nosnippet>381</a>                </span>.contiguous()<span class="question-mark">?</span>;
+<a href=#382 id=382 data-nosnippet>382</a>            <span class="kw">let </span>values = importance.contiguous()<span class="question-mark">?</span>.gather(<span class="kw-2">&amp;</span>order, <span class="number">3</span>)<span class="question-mark">?</span>;
+<a href=#383 id=383 data-nosnippet>383</a>            <span class="kw">let </span><span class="kw-2">mut </span>keep = values.gt(<span class="number">1e-10</span>)<span class="question-mark">?</span>; <span class="comment">// (b, sh, n, sel)
+<a href=#384 id=384 data-nosnippet>384</a>            </span><span class="kw">let </span><span class="kw-2">mut </span>indices = order;
+<a href=#385 id=385 data-nosnippet>385</a>            <span class="kw">let </span><span class="kw-2">mut </span>gates = cfg
+<a href=#386 id=386 data-nosnippet>386</a>                .use_diff_topk
+<a href=#387 id=387 data-nosnippet>387</a>                .then(|| -&gt; <span class="prelude-ty">Result</span>&lt;Tensor&gt; {
+<a href=#388 id=388 data-nosnippet>388</a>                    <span class="comment">// straight_through(values, 1.) = values + (1 - values)
+<a href=#389 id=389 data-nosnippet>389</a>                    </span>values.add(<span class="kw-2">&amp;</span>values.affine(-<span class="number">1.0</span>, <span class="number">1.0</span>)<span class="question-mark">?</span>)
+<a href=#390 id=390 data-nosnippet>390</a>                })
+<a href=#391 id=391 data-nosnippet>391</a>                .transpose()<span class="question-mark">?</span>;
+<a href=#392 id=392 data-nosnippet>392</a>            <span class="kw">if </span>pad &gt; <span class="number">0 </span>{
+<a href=#393 id=393 data-nosnippet>393</a>                keep = keep.pad_with_zeros(<span class="number">2</span>, <span class="number">0</span>, pad)<span class="question-mark">?</span>;
+<a href=#394 id=394 data-nosnippet>394</a>                indices = indices.pad_with_zeros(<span class="number">2</span>, <span class="number">0</span>, pad)<span class="question-mark">?</span>;
+<a href=#395 id=395 data-nosnippet>395</a>                gates = gates.map(|g| g.pad_with_zeros(<span class="number">2</span>, <span class="number">0</span>, pad)).transpose()<span class="question-mark">?</span>;
+<a href=#396 id=396 data-nosnippet>396</a>            }
+<a href=#397 id=397 data-nosnippet>397</a>            <span class="kw">let </span>i_len = padded_len;
+<a href=#398 id=398 data-nosnippet>398</a>            <span class="comment">// Keep-mask per selected key: (b, sh, I, S * bs).
+<a href=#399 id=399 data-nosnippet>399</a>            </span><span class="kw">let </span><span class="kw-2">mut </span>sel_blocks = num_selected;
+<a href=#400 id=400 data-nosnippet>400</a>            <span class="kw">let </span>key_keep = <span class="kw">if </span>cfg.causal {
+<a href=#401 id=401 data-nosnippet>401</a>                <span class="kw">let </span>own: Vec&lt;u32&gt; = (<span class="number">0</span>..i_len).map(|i| (i / sel_bs) <span class="kw">as </span>u32).collect();
+<a href=#402 id=402 data-nosnippet>402</a>                <span class="kw">let </span>own = Tensor::from_vec(own, (<span class="number">1</span>, <span class="number">1</span>, i_len, <span class="number">1</span>), device)<span class="question-mark">?
+<a href=#403 id=403 data-nosnippet>403</a>                    </span>.broadcast_as((b, sel_heads, i_len, <span class="number">1</span>))<span class="question-mark">?</span>;
+<a href=#404 id=404 data-nosnippet>404</a>                indices = Tensor::cat(<span class="kw-2">&amp;</span>[<span class="kw-2">&amp;</span>indices, <span class="kw-2">&amp;</span>own.contiguous()<span class="question-mark">?</span>], <span class="number">3</span>)<span class="question-mark">?</span>;
+<a href=#405 id=405 data-nosnippet>405</a>                <span class="comment">// The own block's gate is 1.
+<a href=#406 id=406 data-nosnippet>406</a>                </span><span class="kw">let </span>ones = Tensor::ones((b, sel_heads, i_len, <span class="number">1</span>), x.dtype(), device)<span class="question-mark">?</span>;
+<a href=#407 id=407 data-nosnippet>407</a>                gates = gates.map(|g| Tensor::cat(<span class="kw-2">&amp;</span>[<span class="kw-2">&amp;</span>g, <span class="kw-2">&amp;</span>ones], <span class="number">3</span>)).transpose()<span class="question-mark">?</span>;
+<a href=#408 id=408 data-nosnippet>408</a>                sel_blocks += <span class="number">1</span>;
+<a href=#409 id=409 data-nosnippet>409</a>                <span class="kw">let </span>sel_keep = keep
+<a href=#410 id=410 data-nosnippet>410</a>                    .unsqueeze(<span class="number">4</span>)<span class="question-mark">?
+<a href=#411 id=411 data-nosnippet>411</a>                    </span>.broadcast_as((b, sel_heads, i_len, num_selected, sel_bs))<span class="question-mark">?
+<a href=#412 id=412 data-nosnippet>412</a>                    </span>.reshape((b, sel_heads, i_len, num_selected * sel_bs))<span class="question-mark">?</span>;
+<a href=#413 id=413 data-nosnippet>413</a>                <span class="kw">let </span>tril: Vec&lt;u8&gt; = (<span class="number">0</span>..i_len)
+<a href=#414 id=414 data-nosnippet>414</a>                    .flat_map(|i| (<span class="number">0</span>..sel_bs).map(<span class="kw">move </span>|j| u8::from(j &lt;= i % sel_bs)))
+<a href=#415 id=415 data-nosnippet>415</a>                    .collect();
+<a href=#416 id=416 data-nosnippet>416</a>                <span class="kw">let </span>tril = Tensor::from_vec(tril, (<span class="number">1</span>, <span class="number">1</span>, i_len, sel_bs), device)<span class="question-mark">?
+<a href=#417 id=417 data-nosnippet>417</a>                    </span>.broadcast_as((b, sel_heads, i_len, sel_bs))<span class="question-mark">?</span>;
+<a href=#418 id=418 data-nosnippet>418</a>                Tensor::cat(<span class="kw-2">&amp;</span>[<span class="kw-2">&amp;</span>sel_keep, <span class="kw-2">&amp;</span>tril.contiguous()<span class="question-mark">?</span>], <span class="number">3</span>)<span class="question-mark">?
+<a href=#419 id=419 data-nosnippet>419</a>            </span>} <span class="kw">else </span>{
+<a href=#420 id=420 data-nosnippet>420</a>                keep.unsqueeze(<span class="number">4</span>)<span class="question-mark">?
+<a href=#421 id=421 data-nosnippet>421</a>                    </span>.broadcast_as((b, sel_heads, i_len, num_selected, sel_bs))<span class="question-mark">?
+<a href=#422 id=422 data-nosnippet>422</a>                    </span>.reshape((b, sel_heads, i_len, num_selected * sel_bs))<span class="question-mark">?
+<a href=#423 id=423 data-nosnippet>423</a>            </span>};
+<a href=#424 id=424 data-nosnippet>424</a>
+<a href=#425 id=425 data-nosnippet>425</a>            <span class="comment">// Gather the selected blocks for every query: (b, sh, I, S * bs, d).
+<a href=#426 id=426 data-nosnippet>426</a>            </span><span class="kw">let </span>blocks = |t: <span class="kw-2">&amp;</span>Tensor| -&gt; <span class="prelude-ty">Result</span>&lt;Tensor&gt; {
+<a href=#427 id=427 data-nosnippet>427</a>                <span class="kw">let </span>t = <span class="kw">if </span>cfg.query_heads_share_selected_kv {
+<a href=#428 id=428 data-nosnippet>428</a>                    t.clone()
+<a href=#429 id=429 data-nosnippet>429</a>                } <span class="kw">else </span>{
+<a href=#430 id=430 data-nosnippet>430</a>                    repeat_groups(t, groups)<span class="question-mark">?
+<a href=#431 id=431 data-nosnippet>431</a>                </span>};
+<a href=#432 id=432 data-nosnippet>432</a>                t.reshape((b, sel_heads, num_fine_blocks, sel_bs * dh))
+<a href=#433 id=433 data-nosnippet>433</a>            };
+<a href=#434 id=434 data-nosnippet>434</a>            <span class="kw">let </span>idx = indices
+<a href=#435 id=435 data-nosnippet>435</a>                .reshape((b, sel_heads, i_len * sel_blocks, <span class="number">1</span>))<span class="question-mark">?
+<a href=#436 id=436 data-nosnippet>436</a>                </span>.broadcast_as((b, sel_heads, i_len * sel_blocks, sel_bs * dh))<span class="question-mark">?
+<a href=#437 id=437 data-nosnippet>437</a>                </span>.contiguous()<span class="question-mark">?</span>;
+<a href=#438 id=438 data-nosnippet>438</a>            <span class="kw">let </span>gather = |t: <span class="kw-2">&amp;</span>Tensor| -&gt; <span class="prelude-ty">Result</span>&lt;Tensor&gt; {
+<a href=#439 id=439 data-nosnippet>439</a>                blocks(t)<span class="question-mark">?
+<a href=#440 id=440 data-nosnippet>440</a>                    </span>.contiguous()<span class="question-mark">?
+<a href=#441 id=441 data-nosnippet>441</a>                    </span>.gather(<span class="kw-2">&amp;</span>idx, <span class="number">2</span>)<span class="question-mark">?
+<a href=#442 id=442 data-nosnippet>442</a>                    </span>.reshape((b, sel_heads, i_len, sel_blocks, sel_bs, dh))
+<a href=#443 id=443 data-nosnippet>443</a>            };
+<a href=#444 id=444 data-nosnippet>444</a>            <span class="kw">let </span><span class="kw-2">mut </span>gk = gather(<span class="kw-2">&amp;</span>fk)<span class="question-mark">?</span>;
+<a href=#445 id=445 data-nosnippet>445</a>            <span class="kw">let </span>gv = gather(<span class="kw-2">&amp;</span>fv)<span class="question-mark">?</span>;
+<a href=#446 id=446 data-nosnippet>446</a>            <span class="kw">if let </span><span class="prelude-val">Some</span>(g) = <span class="kw-2">&amp;</span>gates {
+<a href=#447 id=447 data-nosnippet>447</a>                gk = gk.broadcast_mul(<span class="kw-2">&amp;</span>g.reshape((b, sel_heads, i_len, sel_blocks, <span class="number">1</span>, <span class="number">1</span>))<span class="question-mark">?</span>)<span class="question-mark">?</span>;
+<a href=#448 id=448 data-nosnippet>448</a>            }
+<a href=#449 id=449 data-nosnippet>449</a>            <span class="kw">let </span>jl = sel_blocks * sel_bs;
+<a href=#450 id=450 data-nosnippet>450</a>            <span class="kw">let </span>gk = gk.reshape((b * sel_heads * i_len, jl, dh))<span class="question-mark">?</span>;
+<a href=#451 id=451 data-nosnippet>451</a>            <span class="kw">let </span>gv = gv.reshape((b * sel_heads * i_len, jl, dh))<span class="question-mark">?</span>;
+<a href=#452 id=452 data-nosnippet>452</a>            <span class="comment">// Queries: (b, sh, fg, I, d) -&gt; (b * sh * I, fg, d).
+<a href=#453 id=453 data-nosnippet>453</a>            </span><span class="kw">let </span>fqg = fq
+<a href=#454 id=454 data-nosnippet>454</a>                .reshape((b, sel_heads, fine_groups, i_len, dh))<span class="question-mark">?
+<a href=#455 id=455 data-nosnippet>455</a>                </span>.permute((<span class="number">0</span>, <span class="number">1</span>, <span class="number">3</span>, <span class="number">2</span>, <span class="number">4</span>))<span class="question-mark">?
+<a href=#456 id=456 data-nosnippet>456</a>                </span>.contiguous()<span class="question-mark">?
+<a href=#457 id=457 data-nosnippet>457</a>                </span>.reshape((b * sel_heads * i_len, fine_groups, dh))<span class="question-mark">?</span>;
+<a href=#458 id=458 data-nosnippet>458</a>            <span class="kw">let </span><span class="kw-2">mut </span>fsim = (mm(<span class="kw-2">&amp;</span>fqg, <span class="kw-2">&amp;</span>gk.t()<span class="question-mark">?</span>)<span class="question-mark">? </span>* <span class="self">self</span>.scale)<span class="question-mark">?</span>; <span class="comment">// (b sh I, fg, J)
+<a href=#459 id=459 data-nosnippet>459</a>            </span><span class="kw">let </span>cond = key_keep.reshape((b * sel_heads * i_len, <span class="number">1</span>, jl))<span class="question-mark">?</span>.eq(<span class="number">0u8</span>)<span class="question-mark">?</span>;
+<a href=#460 id=460 data-nosnippet>460</a>            fsim = masked_fill(<span class="kw-2">&amp;</span>fsim, <span class="kw-2">&amp;</span>cond, -f32::MAX)<span class="question-mark">?</span>;
+<a href=#461 id=461 data-nosnippet>461</a>            <span class="kw">let </span>fattn = softmax_last_dim_f32(<span class="kw-2">&amp;</span>fsim)<span class="question-mark">?</span>;
+<a href=#462 id=462 data-nosnippet>462</a>            mm(<span class="kw-2">&amp;</span>fattn, <span class="kw-2">&amp;</span>gv)<span class="question-mark">?
+<a href=#463 id=463 data-nosnippet>463</a>                </span>.reshape((b, sel_heads, i_len, fine_groups, dh))<span class="question-mark">?
+<a href=#464 id=464 data-nosnippet>464</a>                </span>.permute((<span class="number">0</span>, <span class="number">1</span>, <span class="number">3</span>, <span class="number">2</span>, <span class="number">4</span>))<span class="question-mark">?
+<a href=#465 id=465 data-nosnippet>465</a>                </span>.contiguous()<span class="question-mark">?
+<a href=#466 id=466 data-nosnippet>466</a>                </span>.reshape((b, h, i_len, dh))<span class="question-mark">?
+<a href=#467 id=467 data-nosnippet>467</a>                </span>.narrow(<span class="number">2</span>, <span class="number">0</span>, n)<span class="question-mark">?
+<a href=#468 id=468 data-nosnippet>468</a>        </span>} <span class="kw">else </span>{
+<a href=#469 id=469 data-nosnippet>469</a>            <span class="comment">// No blocks to select: block-diagonal attention within selection blocks.
+<a href=#470 id=470 data-nosnippet>470</a>            </span><span class="kw">let </span>w = num_fine_blocks;
+<a href=#471 id=471 data-nosnippet>471</a>            <span class="kw">let </span>to_blocks = |t: <span class="kw-2">&amp;</span>Tensor| -&gt; <span class="prelude-ty">Result</span>&lt;Tensor&gt; {
+<a href=#472 id=472 data-nosnippet>472</a>                <span class="kw">let </span>hh = t.dim(<span class="number">1</span>)<span class="question-mark">?</span>;
+<a href=#473 id=473 data-nosnippet>473</a>                t.reshape((b, hh, w, sel_bs, dh))<span class="question-mark">?
+<a href=#474 id=474 data-nosnippet>474</a>                    </span>.transpose(<span class="number">1</span>, <span class="number">2</span>)<span class="question-mark">?
+<a href=#475 id=475 data-nosnippet>475</a>                    </span>.contiguous()<span class="question-mark">?
+<a href=#476 id=476 data-nosnippet>476</a>                    </span>.reshape((b * w, hh, sel_bs, dh))
+<a href=#477 id=477 data-nosnippet>477</a>            };
+<a href=#478 id=478 data-nosnippet>478</a>            <span class="kw">let </span>mask = cfg
+<a href=#479 id=479 data-nosnippet>479</a>                .causal
+<a href=#480 id=480 data-nosnippet>480</a>                .then(|| {
+<a href=#481 id=481 data-nosnippet>481</a>                    <span class="kw">let </span>tril: Vec&lt;u8&gt; = (<span class="number">0</span>..sel_bs)
+<a href=#482 id=482 data-nosnippet>482</a>                        .flat_map(|i| (<span class="number">0</span>..sel_bs).map(<span class="kw">move </span>|j| u8::from(j &lt;= i)))
+<a href=#483 id=483 data-nosnippet>483</a>                        .collect();
+<a href=#484 id=484 data-nosnippet>484</a>                    Tensor::from_vec(tril, (<span class="number">1</span>, <span class="number">1</span>, sel_bs, sel_bs), device)
+<a href=#485 id=485 data-nosnippet>485</a>                })
+<a href=#486 id=486 data-nosnippet>486</a>                .transpose()<span class="question-mark">?</span>;
+<a href=#487 id=487 data-nosnippet>487</a>            <span class="kw">let </span>(out, <span class="kw">_</span>) = attend_grouped(
+<a href=#488 id=488 data-nosnippet>488</a>                <span class="kw-2">&amp;</span>to_blocks(<span class="kw-2">&amp;</span>fq)<span class="question-mark">?</span>,
+<a href=#489 id=489 data-nosnippet>489</a>                <span class="kw-2">&amp;</span>to_blocks(<span class="kw-2">&amp;</span>fk)<span class="question-mark">?</span>,
+<a href=#490 id=490 data-nosnippet>490</a>                <span class="kw-2">&amp;</span>to_blocks(<span class="kw-2">&amp;</span>fv)<span class="question-mark">?</span>,
+<a href=#491 id=491 data-nosnippet>491</a>                mask.as_ref(),
+<a href=#492 id=492 data-nosnippet>492</a>                <span class="self">self</span>.scale,
+<a href=#493 id=493 data-nosnippet>493</a>            )<span class="question-mark">?</span>;
+<a href=#494 id=494 data-nosnippet>494</a>            out.reshape((b, w, h, sel_bs, dh))<span class="question-mark">?
+<a href=#495 id=495 data-nosnippet>495</a>                </span>.transpose(<span class="number">1</span>, <span class="number">2</span>)<span class="question-mark">?
+<a href=#496 id=496 data-nosnippet>496</a>                </span>.contiguous()<span class="question-mark">?
+<a href=#497 id=497 data-nosnippet>497</a>                </span>.reshape((b, h, padded_len, dh))<span class="question-mark">?
+<a href=#498 id=498 data-nosnippet>498</a>                </span>.narrow(<span class="number">2</span>, <span class="number">0</span>, n)<span class="question-mark">?
+<a href=#499 id=499 data-nosnippet>499</a>        </span>};
+<a href=#500 id=500 data-nosnippet>500</a>
+<a href=#501 id=501 data-nosnippet>501</a>        <span class="comment">// 3. Sliding window (exact window size, no extra rotary).
+<a href=#502 id=502 data-nosnippet>502</a>        </span><span class="kw">let </span><span class="kw-2">mut </span>lcfg = LocalAttentionConfig::new(cfg.sliding_window_size, cfg.causal);
+<a href=#503 id=503 data-nosnippet>503</a>        lcfg.exact_windowsize = <span class="bool-val">true</span>;
+<a href=#504 id=504 data-nosnippet>504</a>        <span class="kw">let </span>sliding_out = local_attention(
+<a href=#505 id=505 data-nosnippet>505</a>            <span class="kw-2">&amp;</span>q,
+<a href=#506 id=506 data-nosnippet>506</a>            <span class="kw-2">&amp;</span>repeat_groups(<span class="kw-2">&amp;</span>k, groups)<span class="question-mark">?</span>,
+<a href=#507 id=507 data-nosnippet>507</a>            <span class="kw-2">&amp;</span>repeat_groups(<span class="kw-2">&amp;</span>v, groups)<span class="question-mark">?</span>,
+<a href=#508 id=508 data-nosnippet>508</a>            <span class="prelude-val">None</span>,
+<a href=#509 id=509 data-nosnippet>509</a>            <span class="kw-2">&amp;</span>lcfg,
+<a href=#510 id=510 data-nosnippet>510</a>            <span class="prelude-val">None</span>,
+<a href=#511 id=511 data-nosnippet>511</a>        )<span class="question-mark">?</span>;
+<a href=#512 id=512 data-nosnippet>512</a>
+<a href=#513 id=513 data-nosnippet>513</a>        <span class="comment">// Combine the branches.
+<a href=#514 id=514 data-nosnippet>514</a>        </span><span class="kw">let </span>weights = candle_nn::ops::sigmoid(<span class="kw-2">&amp;</span><span class="self">self</span>.to_strategy.forward(<span class="kw-2">&amp;</span>inp)<span class="question-mark">?</span>)<span class="question-mark">?
+<a href=#515 id=515 data-nosnippet>515</a>            </span>.reshape((b, n, h, <span class="number">3</span>))<span class="question-mark">?
+<a href=#516 id=516 data-nosnippet>516</a>            </span>.permute((<span class="number">3</span>, <span class="number">0</span>, <span class="number">2</span>, <span class="number">1</span>))<span class="question-mark">?
+<a href=#517 id=517 data-nosnippet>517</a>            </span>.unsqueeze(<span class="number">4</span>)<span class="question-mark">?</span>; <span class="comment">// (3, b, h, n, 1)
+<a href=#518 id=518 data-nosnippet>518</a>        </span><span class="kw">let </span>out = ((compressed_out.broadcast_mul(<span class="kw-2">&amp;</span>weights.get(<span class="number">0</span>)<span class="question-mark">?</span>)<span class="question-mark">?
+<a href=#519 id=519 data-nosnippet>519</a>            </span>+ fine_out.broadcast_mul(<span class="kw-2">&amp;</span>weights.get(<span class="number">1</span>)<span class="question-mark">?</span>)<span class="question-mark">?</span>)<span class="question-mark">?
+<a href=#520 id=520 data-nosnippet>520</a>            </span>+ sliding_out.broadcast_mul(<span class="kw-2">&amp;</span>weights.get(<span class="number">2</span>)<span class="question-mark">?</span>)<span class="question-mark">?</span>)<span class="question-mark">?</span>;
+<a href=#521 id=521 data-nosnippet>521</a>        <span class="self">self</span>.combine_heads.forward(<span class="kw-2">&amp;</span>merge_heads(<span class="kw-2">&amp;</span>out)<span class="question-mark">?</span>)
+<a href=#522 id=522 data-nosnippet>522</a>    }
+<a href=#523 id=523 data-nosnippet>523</a>}
 </code></pre></div></section></main></body></html>

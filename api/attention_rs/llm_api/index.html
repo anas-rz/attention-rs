@@ -1,0 +1,32 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="LLM-Friendly Text-Only Control Engine for `attention-rs`."><title>attention_rs::llm_api - Rust</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" as="font" type="font/woff2"href="../../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../../static.files/rustdoc-203241e4.css"><meta name="rustdoc-vars" data-root-path="../../" data-static-root-path="../../static.files/" data-current-crate="attention_rs" data-themes="" data-resource-suffix="" data-rustdoc-version="1.100.1 (20ddd0171 2026-11-25)" data-channel="1.100.1" data-search-js="search-b167f383.js" data-stringdex-js="stringdex-b5109af9.js" data-settings-js="settings-170eb4bf.js" ><script src="../../static.files/storage-41dd4d93.js"></script><script defer src="../sidebar-items.js"></script><script defer src="../../static.files/main-1814ead3.js"></script><noscript><link rel="stylesheet" href="../../static.files/noscript-9f56287d.css"></noscript><link rel="alternate icon" type="image/png" href="../../static.files/favicon-32x32-eab170b8.png"><link rel="icon" type="image/svg+xml" href="../../static.files/favicon-044be391.svg"></head><body class="rustdoc mod"><a class="skip-main-content" href="#main-content">Skip to main content</a><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><rustdoc-topbar><h2><a href="#">Module llm_api</a></h2></rustdoc-topbar><nav class="sidebar"><div class="sidebar-crate"><h2><a href="../../attention_rs/index.html">attention_<wbr>rs</a><span class="version">0.1.0</span></h2></div><div class="sidebar-elems"><section id="rustdoc-toc"><h2 class="location"><a href="#">Module llm_api</a></h2><h3><a href="#">Sections</a></h3><ul class="block top-toc"><li><a href="#accepted-input-formats" title="Accepted input formats">Accepted input formats</a></li></ul><h3><a href="#structs">Module Items</a></h3><ul class="block"><li><a href="#structs" title="Structs">Structs</a></li><li><a href="#functions" title="Functions">Functions</a></li></ul></section><div id="rustdoc-modnav"><h2 class="in-crate"><a href="../index.html">In crate attention_<wbr>rs</a></h2></div></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><div class="width-limiter"><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><div class="rustdoc-breadcrumbs"><a href="../index.html">attention_rs</a></div><h1>Module <span>llm_api</span>&nbsp;<button id="copy-path" title="Copy item path to clipboard">Copy item path</button></h1><rustdoc-toolbar></rustdoc-toolbar><span class="sub-heading"><a class="src" href="../../src/attention_rs/llm_api.rs.html#1-1251">Source</a> </span></div><details class="toggle top-doc" open><summary class="hideme"><span>Expand description</span></summary><div class="docblock"><p>LLM-Friendly Text-Only Control Engine for <code>attention-rs</code>.</p>
+<p>Designed so even <strong>tiny local CPU LLMs</strong> (0.5B–3B parameters via Ollama, <code>llama.cpp</code>, or
+HuggingFace <code>transformers</code> on CPU / Google Colab) — or humans typing plain English — can
+create, prepare data for, train, evaluate, fine-tune, save <code>.safetensors</code> weights for,
+run inference on, and HTTP-serve attention models <strong>using text only, writing zero code</strong>.</p>
+<h2 id="accepted-input-formats"><a class="doc-anchor" href="#accepted-input-formats">§</a>Accepted input formats</h2>
+<ol>
+<li><strong>Compact 1-line commands</strong> (ideal for 0.5B–3B local models):
+<ul>
+<li><code>CREATE amazon-ergo dim=64 blocks=4</code></li>
+<li><code>DATA synthetic</code> or <code>DATA path=work/data</code></li>
+<li><code>TRAIN epochs=6 lr=0.005 batch=16</code></li>
+<li><code>EVAL split=test</code></li>
+<li><code>FINETUNE freeze=1 epochs=3 lr=0.001</code></li>
+<li><code>SAVE work/ergo.safetensors</code></li>
+<li><code>LOAD work/ergo.safetensors</code></li>
+<li><code>INFER prompt="Attention" steps=12</code></li>
+<li><code>SERVE port=8080</code></li>
+</ul>
+</li>
+<li><strong>Strict minimal JSON tool calls</strong> (OpenAI / Ollama / MCP function calling):
+<ul>
+<li><code>{"action":"train","epochs":6,"lr":0.005}</code></li>
+</ul>
+</li>
+<li><strong>Plain English requests</strong> (including multi-step sentences):
+<ul>
+<li><code>"create a deepseek mla model, train for 5 epochs, evaluate, and save weights to mla.safetensors"</code></li>
+</ul>
+</li>
+</ol>
+</div></details><h2 id="structs" class="section-header">Structs<a href="#structs" class="anchor">§</a></h2><dl class="item-table"><dt><a class="struct" href="struct.ActionResponse.html" title="struct attention_rs::llm_api::ActionResponse">Action<wbr>Response</a></dt><dd>Structured response returned after every text or JSON action (token-efficient for small LLMs).</dd><dt><a class="struct" href="struct.LlmSession.html" title="struct attention_rs::llm_api::LlmSession">LlmSession</a></dt><dd>Stateful text-driven workspace managed by a local LLM or interactive user.</dd></dl><h2 id="functions" class="section-header">Functions<a href="#functions" class="anchor">§</a></h2><dl class="item-table"><dt><a class="fn" href="fn._verify_schema_map.html" title="fn attention_rs::llm_api::_verify_schema_map">_verify_<wbr>schema_<wbr>map</a></dt><dd>Convenience helper for scripts/tests: check whether <code>llm_api</code> works with a map of key/value args.</dd></dl></section></div></main></body></html>

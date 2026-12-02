@@ -17,7 +17,7 @@
 <a href=#17 id=17 data-nosnippet>17</a></span><span class="kw">use </span>candle_core::{D, <span class="prelude-ty">Result</span>, Tensor};
 <a href=#18 id=18 data-nosnippet>18</a><span class="kw">use </span>candle_nn::{LayerNorm, Linear, Module, VarBuilder, layer_norm, linear, linear_no_bias};
 <a href=#19 id=19 data-nosnippet>19</a>
-<a href=#20 id=20 data-nosnippet>20</a><span class="kw">use </span><span class="kw">crate</span>::utils::{MASK_VALUE, masked_fill, merge_heads, mm, split_heads};
+<a href=#20 id=20 data-nosnippet>20</a><span class="kw">use </span><span class="kw">crate</span>::utils::{MASK_VALUE, masked_fill, merge_heads, mm, softmax_last_dim_f32, split_heads};
 <a href=#21 id=21 data-nosnippet>21</a>
 <a href=#22 id=22 data-nosnippet>22</a><span class="doccomment">/// lucidrains' gated `Attention` over `(B, n, dim)`.
 <a href=#23 id=23 data-nosnippet>23</a></span><span class="attr">#[derive(Debug, Clone)]
@@ -78,7 +78,7 @@
 <a href=#78 id=78 data-nosnippet>78</a>                </span>.broadcast_mul(<span class="kw-2">&amp;</span>m.reshape((bsz, <span class="number">1</span>, <span class="number">1</span>, n))<span class="question-mark">?</span>)<span class="question-mark">?</span>;
 <a href=#79 id=79 data-nosnippet>79</a>            dots = masked_fill(<span class="kw-2">&amp;</span>dots, <span class="kw-2">&amp;</span>keep.eq(<span class="number">0f64</span>)<span class="question-mark">?</span>, MASK_VALUE)<span class="question-mark">?</span>;
 <a href=#80 id=80 data-nosnippet>80</a>        }
-<a href=#81 id=81 data-nosnippet>81</a>        <span class="kw">let </span>attn = candle_nn::ops::softmax_last_dim(<span class="kw-2">&amp;</span>dots.contiguous()<span class="question-mark">?</span>)<span class="question-mark">?</span>;
+<a href=#81 id=81 data-nosnippet>81</a>        <span class="kw">let </span>attn = softmax_last_dim_f32(<span class="kw-2">&amp;</span>dots)<span class="question-mark">?</span>;
 <a href=#82 id=82 data-nosnippet>82</a>        <span class="kw">let </span>out = merge_heads(<span class="kw-2">&amp;</span>mm(<span class="kw-2">&amp;</span>attn, <span class="kw-2">&amp;</span>v)<span class="question-mark">?</span>)<span class="question-mark">?</span>;
 <a href=#83 id=83 data-nosnippet>83</a>        <span class="kw">let </span>gates = candle_nn::ops::sigmoid(<span class="kw-2">&amp;</span><span class="self">self</span>.gating.forward(x)<span class="question-mark">?</span>)<span class="question-mark">?</span>;
 <a href=#84 id=84 data-nosnippet>84</a>        <span class="self">self</span>.to_out.forward(<span class="kw-2">&amp;</span>out.mul(<span class="kw-2">&amp;</span>gates)<span class="question-mark">?</span>)

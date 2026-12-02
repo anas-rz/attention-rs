@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["SPEC_META_KEY"],"enum":["AttnKind","FfnKind","NormKind","TaskKind"],"fn":["evaluate_model","load_checkpoint","save_checkpoint","select_trainable_vars","train_model"],"struct":["AutoTransformer","BlockSpec","EvalMetrics","ModelSpec","TrainConfig","TrainReport"]};

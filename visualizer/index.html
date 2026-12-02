@@ -6,7 +6,7 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
-        <meta name="description" content="Attention mechanisms in Rust on candle, ported from lucidrains' PyTorch implementations and checked against them.">
+        <meta name="description" content="Production-grade attention mechanisms in pure Rust on candle — 38+ architectures, 124/124 PyTorch parity (~1e-7), serving KV caches, FlashAttention-2/Metal SDPA, FlexAttention, and a 42-mechanism offline visual lab.">
       
       
       
@@ -16,7 +16,7 @@
         <link rel="prev" href="../concepts/">
       
       
-        <link rel="next" href="../modules/mha/">
+        <link rel="next" href="../models/">
       
       
         
@@ -48,12 +48,18 @@
         
         
         <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
-        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Inter:300,300i,400,400i,700,700i%7CJetBrains+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Inter";--md-code-font:"JetBrains Mono"}</style>
       
     
     
+      <link rel="stylesheet" href="../assets/theme.css">
+    
       <link rel="stylesheet" href="../assets/attention-viz/viz.css">
+    
+      <link rel="stylesheet" href="../assets/model-atlas/atlas.css">
+    
+      <link rel="stylesheet" href="../assets/auto-studio/studio.css">
     
     <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
     
@@ -71,7 +77,7 @@
     
     
     
-    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="deep-orange" data-md-color-accent="indigo">
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="black" data-md-color-accent="deep-orange">
   
     
     <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
@@ -80,7 +86,7 @@
     <div data-md-component="skip">
       
         
-        <a href="#attention-explorer" class="md-skip">
+        <a href="#the-unifying-map-across-all-42-mechanisms" class="md-skip">
           Skip to content
         </a>
       
@@ -94,7 +100,7 @@
 
   
 
-<header class="md-header md-header--shadow" data-md-component="header">
+<header class="md-header md-header--shadow md-header--lifted" data-md-component="header">
   <nav class="md-header__inner md-grid" aria-label="Header">
     <a href=".." title="attention-rs" class="md-header__button md-logo" aria-label="attention-rs" data-md-component="logo">
       
@@ -129,7 +135,7 @@
     
     
     
-    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="deep-orange" data-md-color-accent="indigo"  aria-label="Dark mode"  type="radio" name="__palette" id="__palette_0">
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="black" data-md-color-accent="deep-orange"  aria-label="Dark mode"  type="radio" name="__palette" id="__palette_0">
     
       <label class="md-header__button md-icon" title="Dark mode" for="__palette_1" hidden>
         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg>
@@ -139,7 +145,7 @@
     
     
     
-    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="deep-orange" data-md-color-accent="indigo"  aria-label="Light mode"  type="radio" name="__palette" id="__palette_1">
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="black" data-md-color-accent="deep-orange"  aria-label="Light mode"  type="radio" name="__palette" id="__palette_1">
     
       <label class="md-header__button md-icon" title="Light mode" for="__palette_0" hidden>
         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
@@ -209,13 +215,348 @@
     
   </nav>
   
+    
+      
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href=".." class="md-tabs__link">
+        
+  
+  
+    
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../getting-started/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Getting started
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../concepts/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Concepts
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    <li class="md-tabs__item md-tabs__item--active">
+      <a href="./" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Attention explorer
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../models/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Real-world model atlas
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../studio/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  AutoTransformer Studio
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../llm-friendly/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Text-only / Local LLM
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../serving/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Production serving & kernels
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../modules/mha/" class="md-tabs__link">
+          
+  
+  
+  Modules
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../bridge/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  From PyTorch to Rust
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../checkpoints/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Checkpoints
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../benchmarks/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Benchmarks
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../deviations/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Differences from PyTorch
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../testing/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Testing
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../parity-log/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Parity log
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../contributing/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Contributing
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../api/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  API reference
+
+      </a>
+    </li>
+  
+
+      
+    </ul>
+  </div>
+</nav>
+    
+  
 </header>
     
     <div class="md-container" data-md-component="container">
       
       
-        
-          
         
       
       <main class="md-main" data-md-component="main">
@@ -231,8 +572,10 @@
                     
 
 
+  
 
-<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
   <label class="md-nav__title" for="__drawer">
     <a href=".." title="attention-rs" class="md-nav__button md-logo" aria-label="attention-rs" data-md-component="logo">
       
@@ -351,8 +694,6 @@
       <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
       
       
-        
-      
       
         <label class="md-nav__link md-nav__link--active" for="__toc">
           
@@ -395,8 +736,6 @@
   
   
   
-    
-  
   
     <label class="md-nav__title" for="__toc">
       <span class="md-nav__icon md-icon"></span>
@@ -405,10 +744,10 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#the-idea-shared-by-all-of-them" class="md-nav__link">
+  <a href="#the-unifying-map-across-all-42-mechanisms" class="md-nav__link">
     <span class="md-ellipsis">
       
-        The idea shared by all of them
+        The unifying map across all 42 mechanisms
       
     </span>
   </a>
@@ -429,24 +768,132 @@
   
   
   
+    <li class="md-nav__item">
+      <a href="../models/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Real-world model atlas
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../studio/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AutoTransformer Studio
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../llm-friendly/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Text-only / Local LLM
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../serving/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Production serving & kernels
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
     
     
     
     
       
-        
+      
         
       
     
     
-    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+    <li class="md-nav__item md-nav__item--nested">
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9" >
         
           
-          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="">
+          <label class="md-nav__link" for="__nav_9" id="__nav_9_label" tabindex="0">
             
   
   
@@ -464,8 +911,8 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_5">
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_9_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_9">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -490,6 +937,34 @@
     
   
     Multi-head attention
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../modules/frontier/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Frontier & programmable
   
 
     
@@ -941,8 +1416,6 @@
   
   
   
-    
-  
   
     <label class="md-nav__title" for="__toc">
       <span class="md-nav__icon md-icon"></span>
@@ -951,10 +1424,10 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#the-idea-shared-by-all-of-them" class="md-nav__link">
+  <a href="#the-unifying-map-across-all-42-mechanisms" class="md-nav__link">
     <span class="md-ellipsis">
       
-        The idea shared by all of them
+        The unifying map across all 42 mechanisms
       
     </span>
   </a>
@@ -988,26 +1461,31 @@
   
 
 
-<h1 id="attention-explorer">Attention explorer<a class="headerlink" href="#attention-explorer" title="Permanent link">&para;</a></h1>
-<p>An interactive tour of every attention type in attention-rs. Pick one to see:</p>
-<ul>
-<li><strong>which tokens each query reads</strong> (the grid: rows are queries, columns are keys);</li>
-<li><strong>what goes in and what comes out</strong>, with tensor shapes;</li>
-<li><strong>how it works, step by step</strong>;</li>
-<li><strong>how its cost grows</strong> with the sequence length, compared with exact attention;</li>
-<li>what it's commonly used for, its special features, and what to watch out for.</li>
-</ul>
-<p>The weights come from a short toy sentence whose words belong to four topics (animals, places,
-actions, small words), so content-based modules visibly group related words. Press <strong>↻ New
-random input</strong> for different vectors. The patterns themselves follow the masking rules of the
-Rust code; the weights are illustrations, not outputs of a trained model.</p>
-<div class="admonition tip">
-<p class="admonition-title">Reading the grid</p>
-<p>Each row is one query token and each column one key it could read. A coloured cell means the
-query reads that key; the colour says <em>how</em> (exact softmax, local window, a pooled summary, a
-memory…), and darker means a larger weight. Hover or tap a row, or focus the grid and use the
-arrow keys; the strip below the grid shows the same row as words.</p>
+<div class="ar-page-banner" markdown="0">
+  <div>
+    <div class="ar-eyebrow">42 Interactive Mechanisms · 100% Client-Side Offline Lab</div>
+    <h1>Attention Explorer</h1>
+    <p>Don't take a paper's word for it — type your own sentence, adjust temperature τ, compare any two mechanisms side-by-side, inspect BertViz token arcs, or test your intuition in Quiz Mode.</p>
+  </div>
+  <div>
+    <a class="ar-cta" href="../models/">🗺️ Real-World Model Atlas →</a>
+  </div>
 </div>
+
+<details class="tip">
+<summary>Four 30-second experiments to try right now (plus offline download)</summary>
+<ol>
+<li><strong>Watch noise vanish:</strong> pick <strong>Differential Attention</strong> and drag the <code>λ</code> slider while watching
+   the negative-to-positive diverging heatmap cancel background attention clutter.</li>
+<li><strong>Break it with your own words:</strong> type a custom sentence (or click <strong>Echo / Code / Recall</strong>),
+   drag <strong>Softmax Temperature <code>τ</code></strong> from <code>0.2×</code> to <code>3.0×</code>, and switch on <strong>🌈 Token arcs</strong> to see
+   live row entropy (bits) and sparsity %.</li>
+<li><strong>Settle an architecture debate:</strong> hit <strong>⚖️ Compare two</strong> and put <strong>Multi-Head Attention</strong> next
+   to <strong>Amazon Ergo (Hybrid SWA + NoPE)</strong> or <strong>DeepSeek MLA</strong> on the exact same tokens.</li>
+<li><strong>Test your intuition:</strong> click <strong>🎯 Quiz me!</strong> and try to hit a 5-streak blind — or double-click
+   <code>docs/assets/attention-viz/offline.html</code> locally with zero server or internet!</li>
+</ol>
+</details>
 <div id="attention-viz" class="av-host">
   <noscript>
     <p>The explorer needs JavaScript. The same information is on the
@@ -1015,53 +1493,73 @@ arrow keys; the strip below the grid shows the same row as words.</p>
   </noscript>
 </div>
 
-<h2 id="the-idea-shared-by-all-of-them">The idea shared by all of them<a class="headerlink" href="#the-idea-shared-by-all-of-them" title="Permanent link">&para;</a></h2>
-<p>Every module on this page answers the same question: <strong>for each token, which other tokens should
-it gather information from, and how much?</strong> Exact attention answers it for every pair, which
-costs <code>O(n²)</code>. The other modules answer it more cheaply in one of a few ways:</p>
+<h2 id="the-unifying-map-across-all-42-mechanisms">The unifying map across all 42 mechanisms<a class="headerlink" href="#the-unifying-map-across-all-42-mechanisms" title="Permanent link">&para;</a></h2>
+<p>Every module on this page answers one question: <strong>for each token, which other tokens should it
+gather information from, and how much?</strong> Exact attention scores every pair at <code>O(n²)</code> cost. Every
+other mechanism trades compute, memory, or noise in one of these ways:</p>
 <table>
 <thead>
 <tr>
 <th>Strategy</th>
-<th>How it saves</th>
+<th>What it optimizes</th>
 <th>Modules</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td>Compute exactly, but in tiles</td>
-<td>memory, not time</td>
-<td>Memory-efficient</td>
+<td>Compute exactly, in tiles or splits</td>
+<td>HBM memory or decode latency, zero approximation</td>
+<td>Memory-efficient, FlashDecoding + INT8 KV, PagedAttention, Varlen</td>
+</tr>
+<tr>
+<td>Programmable block-sparse tiles</td>
+<td>skips Empty blocks completely</td>
+<td>FlexAttention (<code>BlockMask</code> + <code>ScoreMod</code>)</td>
+</tr>
+<tr>
+<td>Compress the KV cache</td>
+<td>low-rank latent <code>c_kv</code> + zero-decompression matrix absorption</td>
+<td>Multi-Latent Attention (MLA)</td>
+</tr>
+<tr>
+<td>Cancel attention noise</td>
+<td>subtract a noise-estimating softmax map</td>
+<td>Differential Attention</td>
 </tr>
 <tr>
 <td>Restrict to a fixed pattern</td>
-<td>only nearby or structured pairs</td>
-<td>Local, Axial, TimeSformer, Block-Recurrent</td>
+<td>attend only within nearby or structured axes</td>
+<td>Local, Hybrid SWA + Global NoPE (Ergo), Axial, TimeSformer, Block-Recurrent</td>
 </tr>
 <tr>
-<td>Summarise the keys</td>
-<td>attend to <code>k ≪ n</code> pooled, projected or compressed tokens</td>
+<td>Summarize the keys</td>
+<td>attend to <code>k ≪ n</code> pooled, projected, or compressed tokens</td>
 <td>Linformer, Nyström, Memory-compressed, Long-Short, Segformer, Agent, Perceiver, ISAB, NSA (compressed branch)</td>
 </tr>
 <tr>
-<td>Change the kernel</td>
-<td>regroup the product so no <code>n × n</code> matrix exists</td>
-<td>Linear, Performer, Taylor series, FLASH (across groups), Infini (memory)</td>
+<td>Change the kernel / recurrent state</td>
+<td><code>O(n·d²)</code> prefill and constant <code>O(d²)</code> state</td>
+<td>Linear, Performer, Taylor series, Gated DeltaNet &amp; GLA, FLASH (across groups), Infini (memory)</td>
 </tr>
 <tr>
 <td>Route by content</td>
-<td>attend only within buckets, clusters or selected blocks</td>
+<td>attend only within learned buckets, clusters, or top-k blocks</td>
 <td>Sinkhorn, Routing, Reformer, NSA (selected branch)</td>
 </tr>
 <tr>
-<td>Change the function</td>
-<td>different maths, same pattern</td>
+<td>Joint multimodal streams</td>
+<td>separate projections + 2D RoPE in one shared attention</td>
+<td>MMDiT, Bidirectional cross-attention</td>
+</tr>
+<tr>
+<td>Change the similarity function</td>
+<td>different math, same token graph</td>
 <td>ReLA, GAU, Fastformer</td>
 </tr>
 <tr>
-<td>Add structure</td>
-<td>geometry or pairwise features enter the logits</td>
-<td>Triangle attention, IPA</td>
+<td>Inject 3-D / pairwise geometry</td>
+<td>rigid frames or pairwise edge biases enter the logits</td>
+<td>Triangle attention, Evoformer, IPA</td>
 </tr>
 </tbody>
 </table>
@@ -1124,13 +1622,13 @@ costs <code>O(n²)</code>. The other modules answer it more cheaply in one of a 
         
         
           
-          <a href="../modules/mha/" class="md-footer__link md-footer__link--next" aria-label="Next: Multi-head attention">
+          <a href="../models/" class="md-footer__link md-footer__link--next" aria-label="Next: Real-world model atlas">
             <div class="md-footer__title">
               <span class="md-footer__direction">
                 Next
               </span>
               <div class="md-ellipsis">
-                Multi-head attention
+                Real-world model atlas
               </div>
             </div>
             <div class="md-footer__button md-icon">
@@ -1167,7 +1665,7 @@ costs <code>O(n²)</code>. The other modules answer it more cheaply in one of a 
     
       
       
-      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["content.code.copy", "content.action.edit", "navigation.sections", "navigation.top", "navigation.footer", "search.highlight", "toc.follow"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["content.code.copy", "content.action.edit", "navigation.tabs", "navigation.tabs.sticky", "navigation.sections", "navigation.top", "navigation.footer", "search.highlight", "toc.follow"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
     
     
       <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
@@ -1175,6 +1673,10 @@ costs <code>O(n²)</code>. The other modules answer it more cheaply in one of a 
         <script src="../assets/attention-viz/core.js"></script>
       
         <script src="../assets/attention-viz/modules.js"></script>
+      
+        <script src="../assets/model-atlas/atlas.js"></script>
+      
+        <script src="../assets/auto-studio/studio.js"></script>
       
     
   </body>

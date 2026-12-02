@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"fn":["causal_linear_attention","linear_attention"],"struct":["LinearAttention"]};
+window.SIDEBAR_ITEMS = {"constant":["DEFAULT_LINEAR_CHUNK_SIZE"],"fn":["causal_linear_attention","chunkwise_causal_linear_attention","linear_attention"],"struct":["LinearAttention"]};

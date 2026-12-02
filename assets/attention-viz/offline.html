@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>attention-rs — Offline Attention Explorer</title>
+  <link rel="stylesheet" href="../theme.css" />
+  <link rel="stylesheet" href="./viz.css" />
+  <style>
+    :root {
+      --md-default-fg-color: #181a1f;
+      --md-default-fg-color--light: #5c6370;
+      --md-default-fg-color--lightest: #dcdfe4;
+      --md-default-bg-color: #ffffff;
+      --md-code-bg-color: #f4f5f7;
+      --md-primary-fg-color: #ff5722;
+      --md-code-font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+    [data-md-color-scheme="slate"] {
+      --md-default-fg-color: #e6eaf0;
+      --md-default-fg-color--light: #9aa5b4;
+      --md-default-fg-color--lightest: #2f3542;
+      --md-default-bg-color: #13161c;
+      --md-code-bg-color: #1c2029;
+      --md-primary-fg-color: #ff7043;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif;
+      background: var(--md-default-bg-color);
+      color: var(--md-default-fg-color);
+    }
+    .offline-shell {
+      max-width: 1320px;
+      margin: 0 auto;
+      padding: 1.25rem 1.5rem 3rem;
+    }
+    .offline-bar {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 0.75rem;
+      padding-bottom: 0.9rem;
+      margin-bottom: 1rem;
+      border-bottom: 1px solid var(--md-default-fg-color--lightest);
+    }
+    .offline-bar h1 { margin: 0; font-size: 1.45rem; }
+    .offline-bar p { margin: 0.2rem 0 0; color: var(--md-default-fg-color--light); font-size: 0.9rem; }
+    .theme-btn {
+      font: inherit;
+      font-size: 0.85rem;
+      padding: 0.4rem 0.8rem;
+      border-radius: 0.4rem;
+      border: 1px solid var(--md-default-fg-color--lightest);
+      background: var(--md-code-bg-color);
+      color: var(--md-default-fg-color);
+      cursor: pointer;
+    }
+    pre {
+      background: var(--md-code-bg-color);
+      padding: 0.65rem 0.85rem;
+      border-radius: 0.4rem;
+      overflow-x: auto;
+    }
+    code { font-family: var(--md-code-font-family); }
+  </style>
+</head>
+<body>
+  <main class="offline-shell md-typeset">
+    <header class="offline-bar">
+      <div>
+        <h1>attention-rs — Offline Attention Explorer</h1>
+        <p>Zero-dependency interactive lab for all 42 attention mechanisms. Runs 100% locally in your browser.</p>
+      </div>
+      <div style="display:flex;gap:0.5rem;align-items:center;">
+        <a class="theme-btn" style="text-decoration:none;" href="../auto-studio/offline.html">🧩 Auto Studio</a>
+        <a class="theme-btn" style="text-decoration:none;" href="../model-atlas/offline.html">🗺️ Model Atlas</a>
+        <button id="theme-toggle" class="theme-btn" type="button">🌙 Toggle dark mode</button>
+      </div>
+    </header>
+    <div id="attention-viz" class="av-host">
+      <noscript><p>Enable JavaScript to launch the interactive Attention Explorer.</p></noscript>
+    </div>
+  </main>
+  <script>
+    (function () {
+      const btn = document.getElementById("theme-toggle");
+      const root = document.documentElement;
+      const dark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+      if (dark) root.setAttribute("data-md-color-scheme", "slate");
+      const sync = () => {
+        const isDark = root.getAttribute("data-md-color-scheme") === "slate";
+        btn.textContent = isDark ? "☀️ Light mode" : "🌙 Dark mode";
+      };
+      sync();
+      btn.addEventListener("click", () => {
+        const isDark = root.getAttribute("data-md-color-scheme") === "slate";
+        if (isDark) root.removeAttribute("data-md-color-scheme");
+        else root.setAttribute("data-md-color-scheme", "slate");
+        sync();
+      });
+    })();
+  </script>
+  <script src="./core.js"></script>
+  <script src="./modules.js"></script>
+</body>
+</html>

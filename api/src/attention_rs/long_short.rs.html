@@ -11,206 +11,212 @@
 <a href=#11 id=11 data-nosnippet>11</a><span class="kw">use </span>candle_nn::{LayerNorm, Linear, Module, VarBuilder, layer_norm, linear, linear_no_bias};
 <a href=#12 id=12 data-nosnippet>12</a>
 <a href=#13 id=13 data-nosnippet>13</a><span class="kw">use </span><span class="kw">crate</span>::positional::{RotaryEmbedding, RotaryLayout};
-<a href=#14 id=14 data-nosnippet>14</a><span class="kw">use </span><span class="kw">crate</span>::utils::{MASK_VALUE, causal_mask, masked_fill, merge_heads, mm, split_heads};
-<a href=#15 id=15 data-nosnippet>15</a>
-<a href=#16 id=16 data-nosnippet>16</a><span class="attr">#[derive(Debug, Clone)]
-<a href=#17 id=17 data-nosnippet>17</a></span><span class="kw">pub struct </span>LongShortAttention {
-<a href=#18 id=18 data-nosnippet>18</a>    heads: usize,
-<a href=#19 id=19 data-nosnippet>19</a>    scale: f64,
-<a href=#20 id=20 data-nosnippet>20</a>    causal: bool,
-<a href=#21 id=21 data-nosnippet>21</a>    window_size: usize,
-<a href=#22 id=22 data-nosnippet>22</a>    segment_size: usize,
-<a href=#23 id=23 data-nosnippet>23</a>    to_dynamic_proj: Linear,
-<a href=#24 id=24 data-nosnippet>24</a>    local_norm: LayerNorm,
-<a href=#25 id=25 data-nosnippet>25</a>    global_norm: LayerNorm,
-<a href=#26 id=26 data-nosnippet>26</a>    rotary: RotaryEmbedding,
-<a href=#27 id=27 data-nosnippet>27</a>    to_q: Linear,
-<a href=#28 id=28 data-nosnippet>28</a>    to_kv: Linear,
-<a href=#29 id=29 data-nosnippet>29</a>    to_out: Linear,
-<a href=#30 id=30 data-nosnippet>30</a>}
-<a href=#31 id=31 data-nosnippet>31</a>
-<a href=#32 id=32 data-nosnippet>32</a><span class="kw">fn </span>gcd(a: usize, b: usize) -&gt; usize {
-<a href=#33 id=33 data-nosnippet>33</a>    <span class="kw">if </span>b == <span class="number">0 </span>{ a } <span class="kw">else </span>{ gcd(b, a % b) }
-<a href=#34 id=34 data-nosnippet>34</a>}
-<a href=#35 id=35 data-nosnippet>35</a>
-<a href=#36 id=36 data-nosnippet>36</a><span class="kw">impl </span>LongShortAttention {
-<a href=#37 id=37 data-nosnippet>37</a>    <span class="doccomment">/// lucidrains defaults: `causal = true`, `window_size = 128`, `segment_size = 16`, `r = 1`.
-<a href=#38 id=38 data-nosnippet>38</a>    /// `segment_size` must divide `window_size` (the PyTorch module fails otherwise when padding).
-<a href=#39 id=39 data-nosnippet>39</a>    </span><span class="attr">#[allow(clippy::too_many_arguments)]
-<a href=#40 id=40 data-nosnippet>40</a>    </span><span class="kw">pub fn </span>new(
-<a href=#41 id=41 data-nosnippet>41</a>        dim: usize,
-<a href=#42 id=42 data-nosnippet>42</a>        heads: usize,
-<a href=#43 id=43 data-nosnippet>43</a>        dim_head: usize,
-<a href=#44 id=44 data-nosnippet>44</a>        causal: bool,
-<a href=#45 id=45 data-nosnippet>45</a>        window_size: usize,
-<a href=#46 id=46 data-nosnippet>46</a>        segment_size: usize,
-<a href=#47 id=47 data-nosnippet>47</a>        r: usize,
-<a href=#48 id=48 data-nosnippet>48</a>        vb: VarBuilder,
-<a href=#49 id=49 data-nosnippet>49</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="self">Self</span>&gt; {
-<a href=#50 id=50 data-nosnippet>50</a>        <span class="macro">assert!</span>(
-<a href=#51 id=51 data-nosnippet>51</a>            !(causal &amp;&amp; r &gt;= segment_size),
-<a href=#52 id=52 data-nosnippet>52</a>            <span class="string">"r should be less than segment size if causal"
-<a href=#53 id=53 data-nosnippet>53</a>        </span>);
-<a href=#54 id=54 data-nosnippet>54</a>        <span class="macro">assert!</span>(
-<a href=#55 id=55 data-nosnippet>55</a>            window_size.is_multiple_of(segment_size),
-<a href=#56 id=56 data-nosnippet>56</a>            <span class="string">"segment_size must divide window_size"
-<a href=#57 id=57 data-nosnippet>57</a>        </span>);
-<a href=#58 id=58 data-nosnippet>58</a>        <span class="kw">let </span>inner = heads * dim_head;
-<a href=#59 id=59 data-nosnippet>59</a>        <span class="prelude-val">Ok</span>(<span class="self">Self </span>{
-<a href=#60 id=60 data-nosnippet>60</a>            heads,
-<a href=#61 id=61 data-nosnippet>61</a>            scale: (dim_head <span class="kw">as </span>f64).powf(-<span class="number">0.5</span>),
-<a href=#62 id=62 data-nosnippet>62</a>            causal,
-<a href=#63 id=63 data-nosnippet>63</a>            window_size,
-<a href=#64 id=64 data-nosnippet>64</a>            segment_size,
-<a href=#65 id=65 data-nosnippet>65</a>            to_dynamic_proj: linear_no_bias(dim_head, r, vb.pp(<span class="string">"to_dynamic_proj"</span>))<span class="question-mark">?</span>,
-<a href=#66 id=66 data-nosnippet>66</a>            local_norm: layer_norm(dim_head, <span class="number">1e-5</span>, vb.pp(<span class="string">"local_norm"</span>))<span class="question-mark">?</span>,
-<a href=#67 id=67 data-nosnippet>67</a>            global_norm: layer_norm(dim_head, <span class="number">1e-5</span>, vb.pp(<span class="string">"global_norm"</span>))<span class="question-mark">?</span>,
-<a href=#68 id=68 data-nosnippet>68</a>            rotary: RotaryEmbedding::with_layout(
-<a href=#69 id=69 data-nosnippet>69</a>                dim_head,
-<a href=#70 id=70 data-nosnippet>70</a>                <span class="number">10_000.0</span>,
-<a href=#71 id=71 data-nosnippet>71</a>                RotaryLayout::Interleaved,
-<a href=#72 id=72 data-nosnippet>72</a>                vb.device(),
-<a href=#73 id=73 data-nosnippet>73</a>            )<span class="question-mark">?</span>,
-<a href=#74 id=74 data-nosnippet>74</a>            to_q: linear_no_bias(dim, inner, vb.pp(<span class="string">"to_q"</span>))<span class="question-mark">?</span>,
-<a href=#75 id=75 data-nosnippet>75</a>            to_kv: linear_no_bias(dim, inner, vb.pp(<span class="string">"to_kv"</span>))<span class="question-mark">?</span>,
-<a href=#76 id=76 data-nosnippet>76</a>            to_out: linear(inner, dim, vb.pp(<span class="string">"to_out"</span>))<span class="question-mark">?</span>,
-<a href=#77 id=77 data-nosnippet>77</a>        })
-<a href=#78 id=78 data-nosnippet>78</a>    }
-<a href=#79 id=79 data-nosnippet>79</a>
-<a href=#80 id=80 data-nosnippet>80</a>    <span class="kw">fn </span>pad_multiple(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; usize {
-<a href=#81 id=81 data-nosnippet>81</a>        <span class="kw">let </span>(w, s) = (<span class="self">self</span>.window_size, <span class="self">self</span>.segment_size);
-<a href=#82 id=82 data-nosnippet>82</a>        <span class="kw">if </span><span class="self">self</span>.causal { w / gcd(w, s) * s } <span class="kw">else </span>{ w }
-<a href=#83 id=83 data-nosnippet>83</a>    }
-<a href=#84 id=84 data-nosnippet>84</a>
-<a href=#85 id=85 data-nosnippet>85</a>    <span class="doccomment">/// Concatenate each window with its neighbours, padding missing windows with `value`.
-<a href=#86 id=86 data-nosnippet>86</a>    /// `t`: `(B, W, w, ...)` → `(B, W, w * span, ...)`.
-<a href=#87 id=87 data-nosnippet>87</a>    </span><span class="kw">fn </span>look_around(t: <span class="kw-2">&amp;</span>Tensor, back: usize, fwd: usize, value: f64) -&gt; <span class="prelude-ty">Result</span>&lt;Tensor&gt; {
-<a href=#88 id=88 data-nosnippet>88</a>        <span class="kw">let </span>windows = t.dim(<span class="number">1</span>)<span class="question-mark">?</span>;
-<a href=#89 id=89 data-nosnippet>89</a>        <span class="kw">let </span><span class="kw-2">mut </span>pad_shape = t.dims().to_vec();
-<a href=#90 id=90 data-nosnippet>90</a>        pad_shape[<span class="number">1</span>] = <span class="number">1</span>;
-<a href=#91 id=91 data-nosnippet>91</a>        <span class="kw">let </span>pad = (Tensor::ones(pad_shape, t.dtype(), t.device())<span class="question-mark">? </span>* value)<span class="question-mark">?</span>;
-<a href=#92 id=92 data-nosnippet>92</a>        <span class="kw">let </span><span class="kw-2">mut </span>parts: Vec&lt;Tensor&gt; = std::iter::repeat_n(pad.clone(), back).collect();
-<a href=#93 id=93 data-nosnippet>93</a>        parts.push(t.clone());
-<a href=#94 id=94 data-nosnippet>94</a>        parts.extend(std::iter::repeat_n(pad, fwd));
-<a href=#95 id=95 data-nosnippet>95</a>        <span class="kw">let </span>padded = Tensor::cat(<span class="kw-2">&amp;</span>parts, <span class="number">1</span>)<span class="question-mark">?</span>;
-<a href=#96 id=96 data-nosnippet>96</a>        <span class="kw">let </span>views: Vec&lt;Tensor&gt; = (<span class="number">0</span>..=back + fwd)
-<a href=#97 id=97 data-nosnippet>97</a>            .map(|o| padded.narrow(<span class="number">1</span>, o, windows))
-<a href=#98 id=98 data-nosnippet>98</a>            .collect::&lt;<span class="prelude-ty">Result</span>&lt;<span class="kw">_</span>&gt;&gt;()<span class="question-mark">?</span>;
-<a href=#99 id=99 data-nosnippet>99</a>        Tensor::cat(<span class="kw-2">&amp;</span>views, <span class="number">2</span>)
-<a href=#100 id=100 data-nosnippet>100</a>    }
-<a href=#101 id=101 data-nosnippet>101</a>}
-<a href=#102 id=102 data-nosnippet>102</a>
-<a href=#103 id=103 data-nosnippet>103</a><span class="kw">impl </span><span class="kw">crate</span>::SelfAttention <span class="kw">for </span>LongShortAttention {
-<a href=#104 id=104 data-nosnippet>104</a>    <span class="kw">fn </span>forward(<span class="kw-2">&amp;</span><span class="self">self</span>, x: <span class="kw-2">&amp;</span>Tensor, mask: <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span>Tensor&gt;) -&gt; <span class="prelude-ty">Result</span>&lt;Tensor&gt; {
-<a href=#105 id=105 data-nosnippet>105</a>        <span class="kw">let </span>(b, n, <span class="kw">_</span>) = x.dims3()<span class="question-mark">?</span>;
-<a href=#106 id=106 data-nosnippet>106</a>        <span class="kw">let </span>(h, w, s) = (<span class="self">self</span>.heads, <span class="self">self</span>.window_size, <span class="self">self</span>.segment_size);
-<a href=#107 id=107 data-nosnippet>107</a>        <span class="kw">let </span>mult = <span class="self">self</span>.pad_multiple();
-<a href=#108 id=108 data-nosnippet>108</a>        <span class="kw">let </span>pad = (mult - n % mult) % mult;
-<a href=#109 id=109 data-nosnippet>109</a>        <span class="kw">let </span>x = x.pad_with_zeros(<span class="number">1</span>, <span class="number">0</span>, pad)<span class="question-mark">?</span>;
-<a href=#110 id=110 data-nosnippet>110</a>        <span class="kw">let </span>len = n + pad;
-<a href=#111 id=111 data-nosnippet>111</a>        <span class="kw">let </span>windows = len / w;
-<a href=#112 id=112 data-nosnippet>112</a>        <span class="kw">let </span>mask = <span class="kw">match </span>(mask, pad &gt; <span class="number">0</span>) {
-<a href=#113 id=113 data-nosnippet>113</a>            (<span class="prelude-val">Some</span>(m), <span class="bool-val">true</span>) =&gt; <span class="prelude-val">Some</span>(m.pad_with_zeros(<span class="number">1</span>, <span class="number">0</span>, pad)<span class="question-mark">?</span>),
-<a href=#114 id=114 data-nosnippet>114</a>            (<span class="prelude-val">None</span>, <span class="bool-val">true</span>) =&gt; {
-<a href=#115 id=115 data-nosnippet>115</a>                <span class="prelude-val">Some</span>(Tensor::ones((b, n), DType::U8, x.device())<span class="question-mark">?</span>.pad_with_zeros(<span class="number">1</span>, <span class="number">0</span>, pad)<span class="question-mark">?</span>)
-<a href=#116 id=116 data-nosnippet>116</a>            }
-<a href=#117 id=117 data-nosnippet>117</a>            (m, <span class="bool-val">false</span>) =&gt; m.cloned(),
-<a href=#118 id=118 data-nosnippet>118</a>        };
-<a href=#119 id=119 data-nosnippet>119</a>
-<a href=#120 id=120 data-nosnippet>120</a>        <span class="kw">let </span>q = split_heads(<span class="kw-2">&amp;</span><span class="self">self</span>.to_q.forward(<span class="kw-2">&amp;</span>x)<span class="question-mark">?</span>, h)<span class="question-mark">?</span>;
-<a href=#121 id=121 data-nosnippet>121</a>        <span class="kw">let </span>kv = split_heads(<span class="kw-2">&amp;</span><span class="self">self</span>.to_kv.forward(<span class="kw-2">&amp;</span>x)<span class="question-mark">?</span>, h)<span class="question-mark">?</span>;
-<a href=#122 id=122 data-nosnippet>122</a>        <span class="kw">let </span>q = (<span class="self">self</span>.rotary.rotate(<span class="kw-2">&amp;</span>q, <span class="number">0</span>)<span class="question-mark">? </span>* <span class="self">self</span>.scale)<span class="question-mark">?</span>;
-<a href=#123 id=123 data-nosnippet>123</a>        <span class="kw">let </span>kv = <span class="self">self</span>.rotary.rotate(<span class="kw-2">&amp;</span>kv, <span class="number">0</span>)<span class="question-mark">?</span>;
-<a href=#124 id=124 data-nosnippet>124</a>        <span class="kw">let </span>d = q.dim(D::Minus1)<span class="question-mark">?</span>;
-<a href=#125 id=125 data-nosnippet>125</a>        <span class="kw">let </span>bh = b * h;
-<a href=#126 id=126 data-nosnippet>126</a>        <span class="kw">let </span>q = q.reshape((bh, len, d))<span class="question-mark">?</span>;
-<a href=#127 id=127 data-nosnippet>127</a>        <span class="kw">let </span>kv = kv.reshape((bh, len, d))<span class="question-mark">?</span>;
-<a href=#128 id=128 data-nosnippet>128</a>        <span class="comment">// Per-(b, h) mask: (bh, len).
-<a href=#129 id=129 data-nosnippet>129</a>        </span><span class="kw">let </span>mask = mask
-<a href=#130 id=130 data-nosnippet>130</a>            .map(|m| {
-<a href=#131 id=131 data-nosnippet>131</a>                m.unsqueeze(<span class="number">1</span>)<span class="question-mark">?
-<a href=#132 id=132 data-nosnippet>132</a>                    </span>.broadcast_as((b, h, len))<span class="question-mark">?
-<a href=#133 id=133 data-nosnippet>133</a>                    </span>.reshape((bh, len))
-<a href=#134 id=134 data-nosnippet>134</a>            })
-<a href=#135 id=135 data-nosnippet>135</a>            .transpose()<span class="question-mark">?</span>;
-<a href=#136 id=136 data-nosnippet>136</a>
-<a href=#137 id=137 data-nosnippet>137</a>        <span class="comment">// Local attention.
-<a href=#138 id=138 data-nosnippet>138</a>        </span><span class="kw">let </span>(back, fwd) = (<span class="number">1</span>, usize::from(!<span class="self">self</span>.causal));
-<a href=#139 id=139 data-nosnippet>139</a>        <span class="kw">let </span>span = back + fwd + <span class="number">1</span>;
-<a href=#140 id=140 data-nosnippet>140</a>        <span class="kw">let </span>lq = q.reshape((bh, windows, w, d))<span class="question-mark">?</span>;
-<a href=#141 id=141 data-nosnippet>141</a>        <span class="kw">let </span>lkv = <span class="self">Self</span>::look_around(<span class="kw-2">&amp;</span>kv.reshape((bh, windows, w, d))<span class="question-mark">?</span>, back, fwd, -<span class="number">1.0</span>)<span class="question-mark">?</span>;
-<a href=#142 id=142 data-nosnippet>142</a>        <span class="kw">let </span>lkv = <span class="self">self</span>.local_norm.forward(<span class="kw-2">&amp;</span>lkv)<span class="question-mark">?</span>;
-<a href=#143 id=143 data-nosnippet>143</a>        <span class="kw">let </span><span class="kw-2">mut </span>lsim = mm(<span class="kw-2">&amp;</span>lq, <span class="kw-2">&amp;</span>lkv.t()<span class="question-mark">?</span>)<span class="question-mark">?</span>; <span class="comment">// (bh, W, w, w*span)
-<a href=#144 id=144 data-nosnippet>144</a>
-<a href=#145 id=145 data-nosnippet>145</a>        // Global tokens from the dynamic projection.
-<a href=#146 id=146 data-nosnippet>146</a>        </span><span class="kw">let </span>gkv = <span class="kw">if </span><span class="self">self</span>.causal {
-<a href=#147 id=147 data-nosnippet>147</a>            <span class="kw">let </span>segs = len / s;
-<a href=#148 id=148 data-nosnippet>148</a>            <span class="kw">let </span>g = kv.reshape((bh, segs, s, d))<span class="question-mark">?</span>;
-<a href=#149 id=149 data-nosnippet>149</a>            <span class="kw">let </span><span class="kw-2">mut </span>p = <span class="self">self</span>.to_dynamic_proj.forward(<span class="kw-2">&amp;</span>g)<span class="question-mark">?</span>; <span class="comment">// (bh, segs, s, r)
-<a href=#150 id=150 data-nosnippet>150</a>            </span><span class="kw">if let </span><span class="prelude-val">Some</span>(m) = <span class="kw-2">&amp;</span>mask {
-<a href=#151 id=151 data-nosnippet>151</a>                <span class="kw">let </span>cond = m.reshape((bh, segs, s, <span class="number">1</span>))<span class="question-mark">?</span>.eq(<span class="number">0u8</span>)<span class="question-mark">?</span>;
-<a href=#152 id=152 data-nosnippet>152</a>                p = masked_fill(<span class="kw-2">&amp;</span>p, <span class="kw-2">&amp;</span>cond, MASK_VALUE)<span class="question-mark">?</span>;
-<a href=#153 id=153 data-nosnippet>153</a>            }
-<a href=#154 id=154 data-nosnippet>154</a>            <span class="kw">let </span>p = candle_nn::ops::softmax(<span class="kw-2">&amp;</span>p, D::Minus2)<span class="question-mark">?</span>;
-<a href=#155 id=155 data-nosnippet>155</a>            <span class="kw">let </span>r = p.dim(D::Minus1)<span class="question-mark">?</span>;
-<a href=#156 id=156 data-nosnippet>156</a>            mm(<span class="kw-2">&amp;</span>p.t()<span class="question-mark">?</span>, <span class="kw-2">&amp;</span>g)<span class="question-mark">?</span>.reshape((bh, segs * r, d))<span class="question-mark">?
-<a href=#157 id=157 data-nosnippet>157</a>        </span>} <span class="kw">else </span>{
-<a href=#158 id=158 data-nosnippet>158</a>            <span class="kw">let </span><span class="kw-2">mut </span>p = <span class="self">self</span>.to_dynamic_proj.forward(<span class="kw-2">&amp;</span>kv)<span class="question-mark">?</span>; <span class="comment">// (bh, len, r)
-<a href=#159 id=159 data-nosnippet>159</a>            </span><span class="kw">if let </span><span class="prelude-val">Some</span>(m) = <span class="kw-2">&amp;</span>mask {
-<a href=#160 id=160 data-nosnippet>160</a>                p = masked_fill(<span class="kw-2">&amp;</span>p, <span class="kw-2">&amp;</span>m.reshape((bh, len, <span class="number">1</span>))<span class="question-mark">?</span>.eq(<span class="number">0u8</span>)<span class="question-mark">?</span>, MASK_VALUE)<span class="question-mark">?</span>;
-<a href=#161 id=161 data-nosnippet>161</a>            }
-<a href=#162 id=162 data-nosnippet>162</a>            <span class="kw">let </span>p = candle_nn::ops::softmax(<span class="kw-2">&amp;</span>p, D::Minus2)<span class="question-mark">?</span>;
-<a href=#163 id=163 data-nosnippet>163</a>            mm(<span class="kw-2">&amp;</span>p.t()<span class="question-mark">?</span>, <span class="kw-2">&amp;</span>kv)<span class="question-mark">?
-<a href=#164 id=164 data-nosnippet>164</a>        </span>};
-<a href=#165 id=165 data-nosnippet>165</a>        <span class="kw">let </span>gkv = <span class="self">self</span>.global_norm.forward(<span class="kw-2">&amp;</span>gkv)<span class="question-mark">?</span>;
-<a href=#166 id=166 data-nosnippet>166</a>        <span class="kw">let </span>num_global = gkv.dim(<span class="number">1</span>)<span class="question-mark">?</span>;
-<a href=#167 id=167 data-nosnippet>167</a>        <span class="kw">let </span><span class="kw-2">mut </span>gsim = mm(<span class="kw-2">&amp;</span>q, <span class="kw-2">&amp;</span>gkv.t()<span class="question-mark">?</span>)<span class="question-mark">?</span>; <span class="comment">// (bh, len, R)
-<a href=#168 id=168 data-nosnippet>168</a>
-<a href=#169 id=169 data-nosnippet>169</a>        </span><span class="kw">if let </span><span class="prelude-val">Some</span>(m) = <span class="kw-2">&amp;</span>mask {
-<a href=#170 id=170 data-nosnippet>170</a>            <span class="kw">let </span>lm = <span class="self">Self</span>::look_around(
-<a href=#171 id=171 data-nosnippet>171</a>                <span class="kw-2">&amp;</span>m.to_dtype(DType::F32)<span class="question-mark">?</span>.reshape((bh, windows, w))<span class="question-mark">?</span>,
-<a href=#172 id=172 data-nosnippet>172</a>                back,
-<a href=#173 id=173 data-nosnippet>173</a>                fwd,
-<a href=#174 id=174 data-nosnippet>174</a>                <span class="number">0.0</span>,
-<a href=#175 id=175 data-nosnippet>175</a>            )<span class="question-mark">?</span>;
-<a href=#176 id=176 data-nosnippet>176</a>            <span class="kw">let </span>cond = lm.eq(<span class="number">0f64</span>)<span class="question-mark">?</span>.reshape((bh, windows, <span class="number">1</span>, w * span))<span class="question-mark">?</span>;
-<a href=#177 id=177 data-nosnippet>177</a>            lsim = masked_fill(<span class="kw-2">&amp;</span>lsim, <span class="kw-2">&amp;</span>cond, MASK_VALUE)<span class="question-mark">?</span>;
-<a href=#178 id=178 data-nosnippet>178</a>        }
-<a href=#179 id=179 data-nosnippet>179</a>        <span class="comment">// Out-of-range neighbour windows.
-<a href=#180 id=180 data-nosnippet>180</a>        </span><span class="kw">let </span>pad_cond: Vec&lt;u8&gt; = (<span class="number">0</span>..windows)
-<a href=#181 id=181 data-nosnippet>181</a>            .flat_map(|win| {
-<a href=#182 id=182 data-nosnippet>182</a>                (<span class="number">0</span>..span).flat_map(<span class="kw">move </span>|o| {
-<a href=#183 id=183 data-nosnippet>183</a>                    <span class="kw">let </span>kw = win <span class="kw">as </span>isize - back <span class="kw">as </span>isize + o <span class="kw">as </span>isize;
-<a href=#184 id=184 data-nosnippet>184</a>                    std::iter::repeat_n(u8::from(kw &lt; <span class="number">0 </span>|| kw &gt;= windows <span class="kw">as </span>isize), w)
-<a href=#185 id=185 data-nosnippet>185</a>                })
-<a href=#186 id=186 data-nosnippet>186</a>            })
-<a href=#187 id=187 data-nosnippet>187</a>            .collect();
-<a href=#188 id=188 data-nosnippet>188</a>        <span class="kw">let </span>pad_cond = Tensor::from_vec(pad_cond, (windows, <span class="number">1</span>, w * span), x.device())<span class="question-mark">?</span>;
-<a href=#189 id=189 data-nosnippet>189</a>        lsim = masked_fill(<span class="kw-2">&amp;</span>lsim, <span class="kw-2">&amp;</span>pad_cond, MASK_VALUE)<span class="question-mark">?</span>;
-<a href=#190 id=190 data-nosnippet>190</a>
-<a href=#191 id=191 data-nosnippet>191</a>        <span class="kw">if </span><span class="self">self</span>.causal {
-<a href=#192 id=192 data-nosnippet>192</a>            <span class="kw">let </span>r = num_global / (len / s);
-<a href=#193 id=193 data-nosnippet>193</a>            <span class="kw">let </span>g_cond: Vec&lt;u8&gt; = (<span class="number">0</span>..len)
-<a href=#194 id=194 data-nosnippet>194</a>                .flat_map(|i| (<span class="number">0</span>..num_global).map(<span class="kw">move </span>|c| u8::from(i &lt; (c / r + <span class="number">1</span>) * s - <span class="number">1</span>)))
-<a href=#195 id=195 data-nosnippet>195</a>                .collect();
-<a href=#196 id=196 data-nosnippet>196</a>            gsim = masked_fill(
-<a href=#197 id=197 data-nosnippet>197</a>                <span class="kw-2">&amp;</span>gsim,
-<a href=#198 id=198 data-nosnippet>198</a>                <span class="kw-2">&amp;</span>Tensor::from_vec(g_cond, (len, num_global), x.device())<span class="question-mark">?</span>,
-<a href=#199 id=199 data-nosnippet>199</a>                MASK_VALUE,
-<a href=#200 id=200 data-nosnippet>200</a>            )<span class="question-mark">?</span>;
-<a href=#201 id=201 data-nosnippet>201</a>            lsim = masked_fill(<span class="kw-2">&amp;</span>lsim, <span class="kw-2">&amp;</span>causal_mask(w, w * span, x.device())<span class="question-mark">?</span>, MASK_VALUE)<span class="question-mark">?</span>;
-<a href=#202 id=202 data-nosnippet>202</a>        }
-<a href=#203 id=203 data-nosnippet>203</a>
-<a href=#204 id=204 data-nosnippet>204</a>        <span class="kw">let </span>gsim = gsim.reshape((bh, windows, w, num_global))<span class="question-mark">?</span>;
-<a href=#205 id=205 data-nosnippet>205</a>        <span class="kw">let </span>sim = Tensor::cat(<span class="kw-2">&amp;</span>[<span class="kw-2">&amp;</span>gsim, <span class="kw-2">&amp;</span>lsim], D::Minus1)<span class="question-mark">?</span>;
-<a href=#206 id=206 data-nosnippet>206</a>        <span class="kw">let </span>attn = candle_nn::ops::softmax_last_dim(<span class="kw-2">&amp;</span>sim.contiguous()<span class="question-mark">?</span>)<span class="question-mark">?</span>;
-<a href=#207 id=207 data-nosnippet>207</a>        <span class="kw">let </span>gv = gkv
-<a href=#208 id=208 data-nosnippet>208</a>            .unsqueeze(<span class="number">1</span>)<span class="question-mark">?
-<a href=#209 id=209 data-nosnippet>209</a>            </span>.broadcast_as((bh, windows, num_global, d))<span class="question-mark">?</span>;
-<a href=#210 id=210 data-nosnippet>210</a>        <span class="kw">let </span>v = Tensor::cat(<span class="kw-2">&amp;</span>[<span class="kw-2">&amp;</span>gv, <span class="kw-2">&amp;</span>lkv], <span class="number">2</span>)<span class="question-mark">?</span>;
-<a href=#211 id=211 data-nosnippet>211</a>        <span class="kw">let </span>out = mm(<span class="kw-2">&amp;</span>attn, <span class="kw-2">&amp;</span>v)<span class="question-mark">?</span>.reshape((b, h, len, d))<span class="question-mark">?</span>;
-<a href=#212 id=212 data-nosnippet>212</a>        <span class="kw">let </span>out = merge_heads(<span class="kw-2">&amp;</span>out)<span class="question-mark">?</span>.narrow(<span class="number">1</span>, <span class="number">0</span>, n)<span class="question-mark">?</span>;
-<a href=#213 id=213 data-nosnippet>213</a>        <span class="self">self</span>.to_out.forward(<span class="kw-2">&amp;</span>out)
-<a href=#214 id=214 data-nosnippet>214</a>    }
-<a href=#215 id=215 data-nosnippet>215</a>}
+<a href=#14 id=14 data-nosnippet>14</a><span class="kw">use </span><span class="kw">crate</span>::utils::{
+<a href=#15 id=15 data-nosnippet>15</a>    MASK_VALUE, causal_mask, masked_fill, merge_heads, mm, softmax_f32, softmax_last_dim_f32,
+<a href=#16 id=16 data-nosnippet>16</a>    split_heads,
+<a href=#17 id=17 data-nosnippet>17</a>};
+<a href=#18 id=18 data-nosnippet>18</a>
+<a href=#19 id=19 data-nosnippet>19</a><span class="attr">#[derive(Debug, Clone)]
+<a href=#20 id=20 data-nosnippet>20</a></span><span class="kw">pub struct </span>LongShortAttention {
+<a href=#21 id=21 data-nosnippet>21</a>    heads: usize,
+<a href=#22 id=22 data-nosnippet>22</a>    scale: f64,
+<a href=#23 id=23 data-nosnippet>23</a>    causal: bool,
+<a href=#24 id=24 data-nosnippet>24</a>    window_size: usize,
+<a href=#25 id=25 data-nosnippet>25</a>    segment_size: usize,
+<a href=#26 id=26 data-nosnippet>26</a>    to_dynamic_proj: Linear,
+<a href=#27 id=27 data-nosnippet>27</a>    local_norm: LayerNorm,
+<a href=#28 id=28 data-nosnippet>28</a>    global_norm: LayerNorm,
+<a href=#29 id=29 data-nosnippet>29</a>    rotary: RotaryEmbedding,
+<a href=#30 id=30 data-nosnippet>30</a>    to_q: Linear,
+<a href=#31 id=31 data-nosnippet>31</a>    to_kv: Linear,
+<a href=#32 id=32 data-nosnippet>32</a>    to_out: Linear,
+<a href=#33 id=33 data-nosnippet>33</a>}
+<a href=#34 id=34 data-nosnippet>34</a>
+<a href=#35 id=35 data-nosnippet>35</a><span class="kw">fn </span>gcd(a: usize, b: usize) -&gt; usize {
+<a href=#36 id=36 data-nosnippet>36</a>    <span class="kw">if </span>b == <span class="number">0 </span>{ a } <span class="kw">else </span>{ gcd(b, a % b) }
+<a href=#37 id=37 data-nosnippet>37</a>}
+<a href=#38 id=38 data-nosnippet>38</a>
+<a href=#39 id=39 data-nosnippet>39</a><span class="kw">impl </span>LongShortAttention {
+<a href=#40 id=40 data-nosnippet>40</a>    <span class="doccomment">/// lucidrains defaults: `causal = true`, `window_size = 128`, `segment_size = 16`, `r = 1`.
+<a href=#41 id=41 data-nosnippet>41</a>    /// `segment_size` must divide `window_size` (the PyTorch module fails otherwise when padding).
+<a href=#42 id=42 data-nosnippet>42</a>    </span><span class="attr">#[allow(clippy::too_many_arguments)]
+<a href=#43 id=43 data-nosnippet>43</a>    </span><span class="kw">pub fn </span>new(
+<a href=#44 id=44 data-nosnippet>44</a>        dim: usize,
+<a href=#45 id=45 data-nosnippet>45</a>        heads: usize,
+<a href=#46 id=46 data-nosnippet>46</a>        dim_head: usize,
+<a href=#47 id=47 data-nosnippet>47</a>        causal: bool,
+<a href=#48 id=48 data-nosnippet>48</a>        window_size: usize,
+<a href=#49 id=49 data-nosnippet>49</a>        segment_size: usize,
+<a href=#50 id=50 data-nosnippet>50</a>        r: usize,
+<a href=#51 id=51 data-nosnippet>51</a>        vb: VarBuilder,
+<a href=#52 id=52 data-nosnippet>52</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="self">Self</span>&gt; {
+<a href=#53 id=53 data-nosnippet>53</a>        <span class="kw">if </span>segment_size == <span class="number">0 </span>|| window_size == <span class="number">0 </span>{
+<a href=#54 id=54 data-nosnippet>54</a>            <span class="macro">candle_core::bail!</span>(<span class="string">"window_size and segment_size must be &gt; 0"</span>);
+<a href=#55 id=55 data-nosnippet>55</a>        }
+<a href=#56 id=56 data-nosnippet>56</a>        <span class="kw">if </span>causal &amp;&amp; r &gt;= segment_size {
+<a href=#57 id=57 data-nosnippet>57</a>            <span class="macro">candle_core::bail!</span>(<span class="string">"r ({r}) must be less than segment_size ({segment_size}) if causal"</span>);
+<a href=#58 id=58 data-nosnippet>58</a>        }
+<a href=#59 id=59 data-nosnippet>59</a>        <span class="kw">if </span>!window_size.is_multiple_of(segment_size) {
+<a href=#60 id=60 data-nosnippet>60</a>            <span class="macro">candle_core::bail!</span>(
+<a href=#61 id=61 data-nosnippet>61</a>                <span class="string">"segment_size ({segment_size}) must divide window_size ({window_size})"
+<a href=#62 id=62 data-nosnippet>62</a>            </span>);
+<a href=#63 id=63 data-nosnippet>63</a>        }
+<a href=#64 id=64 data-nosnippet>64</a>        <span class="kw">let </span>inner = heads * dim_head;
+<a href=#65 id=65 data-nosnippet>65</a>        <span class="prelude-val">Ok</span>(<span class="self">Self </span>{
+<a href=#66 id=66 data-nosnippet>66</a>            heads,
+<a href=#67 id=67 data-nosnippet>67</a>            scale: (dim_head <span class="kw">as </span>f64).powf(-<span class="number">0.5</span>),
+<a href=#68 id=68 data-nosnippet>68</a>            causal,
+<a href=#69 id=69 data-nosnippet>69</a>            window_size,
+<a href=#70 id=70 data-nosnippet>70</a>            segment_size,
+<a href=#71 id=71 data-nosnippet>71</a>            to_dynamic_proj: linear_no_bias(dim_head, r, vb.pp(<span class="string">"to_dynamic_proj"</span>))<span class="question-mark">?</span>,
+<a href=#72 id=72 data-nosnippet>72</a>            local_norm: layer_norm(dim_head, <span class="number">1e-5</span>, vb.pp(<span class="string">"local_norm"</span>))<span class="question-mark">?</span>,
+<a href=#73 id=73 data-nosnippet>73</a>            global_norm: layer_norm(dim_head, <span class="number">1e-5</span>, vb.pp(<span class="string">"global_norm"</span>))<span class="question-mark">?</span>,
+<a href=#74 id=74 data-nosnippet>74</a>            rotary: RotaryEmbedding::with_layout(
+<a href=#75 id=75 data-nosnippet>75</a>                dim_head,
+<a href=#76 id=76 data-nosnippet>76</a>                <span class="number">10_000.0</span>,
+<a href=#77 id=77 data-nosnippet>77</a>                RotaryLayout::Interleaved,
+<a href=#78 id=78 data-nosnippet>78</a>                vb.device(),
+<a href=#79 id=79 data-nosnippet>79</a>            )<span class="question-mark">?</span>,
+<a href=#80 id=80 data-nosnippet>80</a>            to_q: linear_no_bias(dim, inner, vb.pp(<span class="string">"to_q"</span>))<span class="question-mark">?</span>,
+<a href=#81 id=81 data-nosnippet>81</a>            to_kv: linear_no_bias(dim, inner, vb.pp(<span class="string">"to_kv"</span>))<span class="question-mark">?</span>,
+<a href=#82 id=82 data-nosnippet>82</a>            to_out: linear(inner, dim, vb.pp(<span class="string">"to_out"</span>))<span class="question-mark">?</span>,
+<a href=#83 id=83 data-nosnippet>83</a>        })
+<a href=#84 id=84 data-nosnippet>84</a>    }
+<a href=#85 id=85 data-nosnippet>85</a>
+<a href=#86 id=86 data-nosnippet>86</a>    <span class="kw">fn </span>pad_multiple(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; usize {
+<a href=#87 id=87 data-nosnippet>87</a>        <span class="kw">let </span>(w, s) = (<span class="self">self</span>.window_size, <span class="self">self</span>.segment_size);
+<a href=#88 id=88 data-nosnippet>88</a>        <span class="kw">if </span><span class="self">self</span>.causal { w / gcd(w, s) * s } <span class="kw">else </span>{ w }
+<a href=#89 id=89 data-nosnippet>89</a>    }
+<a href=#90 id=90 data-nosnippet>90</a>
+<a href=#91 id=91 data-nosnippet>91</a>    <span class="doccomment">/// Concatenate each window with its neighbours, padding missing windows with `value`.
+<a href=#92 id=92 data-nosnippet>92</a>    /// `t`: `(B, W, w, ...)` → `(B, W, w * span, ...)`.
+<a href=#93 id=93 data-nosnippet>93</a>    </span><span class="kw">fn </span>look_around(t: <span class="kw-2">&amp;</span>Tensor, back: usize, fwd: usize, value: f64) -&gt; <span class="prelude-ty">Result</span>&lt;Tensor&gt; {
+<a href=#94 id=94 data-nosnippet>94</a>        <span class="kw">let </span>windows = t.dim(<span class="number">1</span>)<span class="question-mark">?</span>;
+<a href=#95 id=95 data-nosnippet>95</a>        <span class="kw">let </span><span class="kw-2">mut </span>pad_shape = t.dims().to_vec();
+<a href=#96 id=96 data-nosnippet>96</a>        pad_shape[<span class="number">1</span>] = <span class="number">1</span>;
+<a href=#97 id=97 data-nosnippet>97</a>        <span class="kw">let </span>pad = (Tensor::ones(pad_shape, t.dtype(), t.device())<span class="question-mark">? </span>* value)<span class="question-mark">?</span>;
+<a href=#98 id=98 data-nosnippet>98</a>        <span class="kw">let </span><span class="kw-2">mut </span>parts: Vec&lt;Tensor&gt; = std::iter::repeat_n(pad.clone(), back).collect();
+<a href=#99 id=99 data-nosnippet>99</a>        parts.push(t.clone());
+<a href=#100 id=100 data-nosnippet>100</a>        parts.extend(std::iter::repeat_n(pad, fwd));
+<a href=#101 id=101 data-nosnippet>101</a>        <span class="kw">let </span>padded = Tensor::cat(<span class="kw-2">&amp;</span>parts, <span class="number">1</span>)<span class="question-mark">?</span>;
+<a href=#102 id=102 data-nosnippet>102</a>        <span class="kw">let </span>views: Vec&lt;Tensor&gt; = (<span class="number">0</span>..=back + fwd)
+<a href=#103 id=103 data-nosnippet>103</a>            .map(|o| padded.narrow(<span class="number">1</span>, o, windows))
+<a href=#104 id=104 data-nosnippet>104</a>            .collect::&lt;<span class="prelude-ty">Result</span>&lt;<span class="kw">_</span>&gt;&gt;()<span class="question-mark">?</span>;
+<a href=#105 id=105 data-nosnippet>105</a>        Tensor::cat(<span class="kw-2">&amp;</span>views, <span class="number">2</span>)
+<a href=#106 id=106 data-nosnippet>106</a>    }
+<a href=#107 id=107 data-nosnippet>107</a>}
+<a href=#108 id=108 data-nosnippet>108</a>
+<a href=#109 id=109 data-nosnippet>109</a><span class="kw">impl </span><span class="kw">crate</span>::SelfAttention <span class="kw">for </span>LongShortAttention {
+<a href=#110 id=110 data-nosnippet>110</a>    <span class="kw">fn </span>forward(<span class="kw-2">&amp;</span><span class="self">self</span>, x: <span class="kw-2">&amp;</span>Tensor, mask: <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span>Tensor&gt;) -&gt; <span class="prelude-ty">Result</span>&lt;Tensor&gt; {
+<a href=#111 id=111 data-nosnippet>111</a>        <span class="kw">let </span>(b, n, <span class="kw">_</span>) = x.dims3()<span class="question-mark">?</span>;
+<a href=#112 id=112 data-nosnippet>112</a>        <span class="kw">let </span>(h, w, s) = (<span class="self">self</span>.heads, <span class="self">self</span>.window_size, <span class="self">self</span>.segment_size);
+<a href=#113 id=113 data-nosnippet>113</a>        <span class="kw">let </span>mult = <span class="self">self</span>.pad_multiple();
+<a href=#114 id=114 data-nosnippet>114</a>        <span class="kw">let </span>pad = (mult - n % mult) % mult;
+<a href=#115 id=115 data-nosnippet>115</a>        <span class="kw">let </span>x = x.pad_with_zeros(<span class="number">1</span>, <span class="number">0</span>, pad)<span class="question-mark">?</span>;
+<a href=#116 id=116 data-nosnippet>116</a>        <span class="kw">let </span>len = n + pad;
+<a href=#117 id=117 data-nosnippet>117</a>        <span class="kw">let </span>windows = len / w;
+<a href=#118 id=118 data-nosnippet>118</a>        <span class="kw">let </span>mask = <span class="kw">match </span>(mask, pad &gt; <span class="number">0</span>) {
+<a href=#119 id=119 data-nosnippet>119</a>            (<span class="prelude-val">Some</span>(m), <span class="bool-val">true</span>) =&gt; <span class="prelude-val">Some</span>(m.pad_with_zeros(<span class="number">1</span>, <span class="number">0</span>, pad)<span class="question-mark">?</span>),
+<a href=#120 id=120 data-nosnippet>120</a>            (<span class="prelude-val">None</span>, <span class="bool-val">true</span>) =&gt; {
+<a href=#121 id=121 data-nosnippet>121</a>                <span class="prelude-val">Some</span>(Tensor::ones((b, n), DType::U8, x.device())<span class="question-mark">?</span>.pad_with_zeros(<span class="number">1</span>, <span class="number">0</span>, pad)<span class="question-mark">?</span>)
+<a href=#122 id=122 data-nosnippet>122</a>            }
+<a href=#123 id=123 data-nosnippet>123</a>            (m, <span class="bool-val">false</span>) =&gt; m.cloned(),
+<a href=#124 id=124 data-nosnippet>124</a>        };
+<a href=#125 id=125 data-nosnippet>125</a>
+<a href=#126 id=126 data-nosnippet>126</a>        <span class="kw">let </span>q = split_heads(<span class="kw-2">&amp;</span><span class="self">self</span>.to_q.forward(<span class="kw-2">&amp;</span>x)<span class="question-mark">?</span>, h)<span class="question-mark">?</span>;
+<a href=#127 id=127 data-nosnippet>127</a>        <span class="kw">let </span>kv = split_heads(<span class="kw-2">&amp;</span><span class="self">self</span>.to_kv.forward(<span class="kw-2">&amp;</span>x)<span class="question-mark">?</span>, h)<span class="question-mark">?</span>;
+<a href=#128 id=128 data-nosnippet>128</a>        <span class="kw">let </span>q = (<span class="self">self</span>.rotary.rotate(<span class="kw-2">&amp;</span>q, <span class="number">0</span>)<span class="question-mark">? </span>* <span class="self">self</span>.scale)<span class="question-mark">?</span>;
+<a href=#129 id=129 data-nosnippet>129</a>        <span class="kw">let </span>kv = <span class="self">self</span>.rotary.rotate(<span class="kw-2">&amp;</span>kv, <span class="number">0</span>)<span class="question-mark">?</span>;
+<a href=#130 id=130 data-nosnippet>130</a>        <span class="kw">let </span>d = q.dim(D::Minus1)<span class="question-mark">?</span>;
+<a href=#131 id=131 data-nosnippet>131</a>        <span class="kw">let </span>bh = b * h;
+<a href=#132 id=132 data-nosnippet>132</a>        <span class="kw">let </span>q = q.reshape((bh, len, d))<span class="question-mark">?</span>;
+<a href=#133 id=133 data-nosnippet>133</a>        <span class="kw">let </span>kv = kv.reshape((bh, len, d))<span class="question-mark">?</span>;
+<a href=#134 id=134 data-nosnippet>134</a>        <span class="comment">// Per-(b, h) mask: (bh, len).
+<a href=#135 id=135 data-nosnippet>135</a>        </span><span class="kw">let </span>mask = mask
+<a href=#136 id=136 data-nosnippet>136</a>            .map(|m| {
+<a href=#137 id=137 data-nosnippet>137</a>                m.unsqueeze(<span class="number">1</span>)<span class="question-mark">?
+<a href=#138 id=138 data-nosnippet>138</a>                    </span>.broadcast_as((b, h, len))<span class="question-mark">?
+<a href=#139 id=139 data-nosnippet>139</a>                    </span>.reshape((bh, len))
+<a href=#140 id=140 data-nosnippet>140</a>            })
+<a href=#141 id=141 data-nosnippet>141</a>            .transpose()<span class="question-mark">?</span>;
+<a href=#142 id=142 data-nosnippet>142</a>
+<a href=#143 id=143 data-nosnippet>143</a>        <span class="comment">// Local attention.
+<a href=#144 id=144 data-nosnippet>144</a>        </span><span class="kw">let </span>(back, fwd) = (<span class="number">1</span>, usize::from(!<span class="self">self</span>.causal));
+<a href=#145 id=145 data-nosnippet>145</a>        <span class="kw">let </span>span = back + fwd + <span class="number">1</span>;
+<a href=#146 id=146 data-nosnippet>146</a>        <span class="kw">let </span>lq = q.reshape((bh, windows, w, d))<span class="question-mark">?</span>;
+<a href=#147 id=147 data-nosnippet>147</a>        <span class="kw">let </span>lkv = <span class="self">Self</span>::look_around(<span class="kw-2">&amp;</span>kv.reshape((bh, windows, w, d))<span class="question-mark">?</span>, back, fwd, -<span class="number">1.0</span>)<span class="question-mark">?</span>;
+<a href=#148 id=148 data-nosnippet>148</a>        <span class="kw">let </span>lkv = <span class="self">self</span>.local_norm.forward(<span class="kw-2">&amp;</span>lkv)<span class="question-mark">?</span>;
+<a href=#149 id=149 data-nosnippet>149</a>        <span class="kw">let </span><span class="kw-2">mut </span>lsim = mm(<span class="kw-2">&amp;</span>lq, <span class="kw-2">&amp;</span>lkv.t()<span class="question-mark">?</span>)<span class="question-mark">?</span>; <span class="comment">// (bh, W, w, w*span)
+<a href=#150 id=150 data-nosnippet>150</a>
+<a href=#151 id=151 data-nosnippet>151</a>        // Global tokens from the dynamic projection.
+<a href=#152 id=152 data-nosnippet>152</a>        </span><span class="kw">let </span>gkv = <span class="kw">if </span><span class="self">self</span>.causal {
+<a href=#153 id=153 data-nosnippet>153</a>            <span class="kw">let </span>segs = len / s;
+<a href=#154 id=154 data-nosnippet>154</a>            <span class="kw">let </span>g = kv.reshape((bh, segs, s, d))<span class="question-mark">?</span>;
+<a href=#155 id=155 data-nosnippet>155</a>            <span class="kw">let </span><span class="kw-2">mut </span>p = <span class="self">self</span>.to_dynamic_proj.forward(<span class="kw-2">&amp;</span>g)<span class="question-mark">?</span>; <span class="comment">// (bh, segs, s, r)
+<a href=#156 id=156 data-nosnippet>156</a>            </span><span class="kw">if let </span><span class="prelude-val">Some</span>(m) = <span class="kw-2">&amp;</span>mask {
+<a href=#157 id=157 data-nosnippet>157</a>                <span class="kw">let </span>cond = m.reshape((bh, segs, s, <span class="number">1</span>))<span class="question-mark">?</span>.eq(<span class="number">0u8</span>)<span class="question-mark">?</span>;
+<a href=#158 id=158 data-nosnippet>158</a>                p = masked_fill(<span class="kw-2">&amp;</span>p, <span class="kw-2">&amp;</span>cond, MASK_VALUE)<span class="question-mark">?</span>;
+<a href=#159 id=159 data-nosnippet>159</a>            }
+<a href=#160 id=160 data-nosnippet>160</a>            <span class="kw">let </span>p = softmax_f32(<span class="kw-2">&amp;</span>p, D::Minus2)<span class="question-mark">?</span>;
+<a href=#161 id=161 data-nosnippet>161</a>            <span class="kw">let </span>r = p.dim(D::Minus1)<span class="question-mark">?</span>;
+<a href=#162 id=162 data-nosnippet>162</a>            mm(<span class="kw-2">&amp;</span>p.t()<span class="question-mark">?</span>, <span class="kw-2">&amp;</span>g)<span class="question-mark">?</span>.reshape((bh, segs * r, d))<span class="question-mark">?
+<a href=#163 id=163 data-nosnippet>163</a>        </span>} <span class="kw">else </span>{
+<a href=#164 id=164 data-nosnippet>164</a>            <span class="kw">let </span><span class="kw-2">mut </span>p = <span class="self">self</span>.to_dynamic_proj.forward(<span class="kw-2">&amp;</span>kv)<span class="question-mark">?</span>; <span class="comment">// (bh, len, r)
+<a href=#165 id=165 data-nosnippet>165</a>            </span><span class="kw">if let </span><span class="prelude-val">Some</span>(m) = <span class="kw-2">&amp;</span>mask {
+<a href=#166 id=166 data-nosnippet>166</a>                p = masked_fill(<span class="kw-2">&amp;</span>p, <span class="kw-2">&amp;</span>m.reshape((bh, len, <span class="number">1</span>))<span class="question-mark">?</span>.eq(<span class="number">0u8</span>)<span class="question-mark">?</span>, MASK_VALUE)<span class="question-mark">?</span>;
+<a href=#167 id=167 data-nosnippet>167</a>            }
+<a href=#168 id=168 data-nosnippet>168</a>            <span class="kw">let </span>p = softmax_f32(<span class="kw-2">&amp;</span>p, D::Minus2)<span class="question-mark">?</span>;
+<a href=#169 id=169 data-nosnippet>169</a>            mm(<span class="kw-2">&amp;</span>p.t()<span class="question-mark">?</span>, <span class="kw-2">&amp;</span>kv)<span class="question-mark">?
+<a href=#170 id=170 data-nosnippet>170</a>        </span>};
+<a href=#171 id=171 data-nosnippet>171</a>        <span class="kw">let </span>gkv = <span class="self">self</span>.global_norm.forward(<span class="kw-2">&amp;</span>gkv)<span class="question-mark">?</span>;
+<a href=#172 id=172 data-nosnippet>172</a>        <span class="kw">let </span>num_global = gkv.dim(<span class="number">1</span>)<span class="question-mark">?</span>;
+<a href=#173 id=173 data-nosnippet>173</a>        <span class="kw">let </span><span class="kw-2">mut </span>gsim = mm(<span class="kw-2">&amp;</span>q, <span class="kw-2">&amp;</span>gkv.t()<span class="question-mark">?</span>)<span class="question-mark">?</span>; <span class="comment">// (bh, len, R)
+<a href=#174 id=174 data-nosnippet>174</a>
+<a href=#175 id=175 data-nosnippet>175</a>        </span><span class="kw">if let </span><span class="prelude-val">Some</span>(m) = <span class="kw-2">&amp;</span>mask {
+<a href=#176 id=176 data-nosnippet>176</a>            <span class="kw">let </span>lm = <span class="self">Self</span>::look_around(
+<a href=#177 id=177 data-nosnippet>177</a>                <span class="kw-2">&amp;</span>m.to_dtype(DType::F32)<span class="question-mark">?</span>.reshape((bh, windows, w))<span class="question-mark">?</span>,
+<a href=#178 id=178 data-nosnippet>178</a>                back,
+<a href=#179 id=179 data-nosnippet>179</a>                fwd,
+<a href=#180 id=180 data-nosnippet>180</a>                <span class="number">0.0</span>,
+<a href=#181 id=181 data-nosnippet>181</a>            )<span class="question-mark">?</span>;
+<a href=#182 id=182 data-nosnippet>182</a>            <span class="kw">let </span>cond = lm.eq(<span class="number">0f64</span>)<span class="question-mark">?</span>.reshape((bh, windows, <span class="number">1</span>, w * span))<span class="question-mark">?</span>;
+<a href=#183 id=183 data-nosnippet>183</a>            lsim = masked_fill(<span class="kw-2">&amp;</span>lsim, <span class="kw-2">&amp;</span>cond, MASK_VALUE)<span class="question-mark">?</span>;
+<a href=#184 id=184 data-nosnippet>184</a>        }
+<a href=#185 id=185 data-nosnippet>185</a>        <span class="comment">// Out-of-range neighbour windows.
+<a href=#186 id=186 data-nosnippet>186</a>        </span><span class="kw">let </span>pad_cond: Vec&lt;u8&gt; = (<span class="number">0</span>..windows)
+<a href=#187 id=187 data-nosnippet>187</a>            .flat_map(|win| {
+<a href=#188 id=188 data-nosnippet>188</a>                (<span class="number">0</span>..span).flat_map(<span class="kw">move </span>|o| {
+<a href=#189 id=189 data-nosnippet>189</a>                    <span class="kw">let </span>kw = win <span class="kw">as </span>isize - back <span class="kw">as </span>isize + o <span class="kw">as </span>isize;
+<a href=#190 id=190 data-nosnippet>190</a>                    std::iter::repeat_n(u8::from(kw &lt; <span class="number">0 </span>|| kw &gt;= windows <span class="kw">as </span>isize), w)
+<a href=#191 id=191 data-nosnippet>191</a>                })
+<a href=#192 id=192 data-nosnippet>192</a>            })
+<a href=#193 id=193 data-nosnippet>193</a>            .collect();
+<a href=#194 id=194 data-nosnippet>194</a>        <span class="kw">let </span>pad_cond = Tensor::from_vec(pad_cond, (windows, <span class="number">1</span>, w * span), x.device())<span class="question-mark">?</span>;
+<a href=#195 id=195 data-nosnippet>195</a>        lsim = masked_fill(<span class="kw-2">&amp;</span>lsim, <span class="kw-2">&amp;</span>pad_cond, MASK_VALUE)<span class="question-mark">?</span>;
+<a href=#196 id=196 data-nosnippet>196</a>
+<a href=#197 id=197 data-nosnippet>197</a>        <span class="kw">if </span><span class="self">self</span>.causal {
+<a href=#198 id=198 data-nosnippet>198</a>            <span class="kw">let </span>r = num_global / (len / s);
+<a href=#199 id=199 data-nosnippet>199</a>            <span class="kw">let </span>g_cond: Vec&lt;u8&gt; = (<span class="number">0</span>..len)
+<a href=#200 id=200 data-nosnippet>200</a>                .flat_map(|i| (<span class="number">0</span>..num_global).map(<span class="kw">move </span>|c| u8::from(i &lt; (c / r + <span class="number">1</span>) * s - <span class="number">1</span>)))
+<a href=#201 id=201 data-nosnippet>201</a>                .collect();
+<a href=#202 id=202 data-nosnippet>202</a>            gsim = masked_fill(
+<a href=#203 id=203 data-nosnippet>203</a>                <span class="kw-2">&amp;</span>gsim,
+<a href=#204 id=204 data-nosnippet>204</a>                <span class="kw-2">&amp;</span>Tensor::from_vec(g_cond, (len, num_global), x.device())<span class="question-mark">?</span>,
+<a href=#205 id=205 data-nosnippet>205</a>                MASK_VALUE,
+<a href=#206 id=206 data-nosnippet>206</a>            )<span class="question-mark">?</span>;
+<a href=#207 id=207 data-nosnippet>207</a>            lsim = masked_fill(<span class="kw-2">&amp;</span>lsim, <span class="kw-2">&amp;</span>causal_mask(w, w * span, x.device())<span class="question-mark">?</span>, MASK_VALUE)<span class="question-mark">?</span>;
+<a href=#208 id=208 data-nosnippet>208</a>        }
+<a href=#209 id=209 data-nosnippet>209</a>
+<a href=#210 id=210 data-nosnippet>210</a>        <span class="kw">let </span>gsim = gsim.reshape((bh, windows, w, num_global))<span class="question-mark">?</span>;
+<a href=#211 id=211 data-nosnippet>211</a>        <span class="kw">let </span>sim = Tensor::cat(<span class="kw-2">&amp;</span>[<span class="kw-2">&amp;</span>gsim, <span class="kw-2">&amp;</span>lsim], D::Minus1)<span class="question-mark">?</span>;
+<a href=#212 id=212 data-nosnippet>212</a>        <span class="kw">let </span>attn = softmax_last_dim_f32(<span class="kw-2">&amp;</span>sim)<span class="question-mark">?</span>;
+<a href=#213 id=213 data-nosnippet>213</a>        <span class="kw">let </span>gv = gkv
+<a href=#214 id=214 data-nosnippet>214</a>            .unsqueeze(<span class="number">1</span>)<span class="question-mark">?
+<a href=#215 id=215 data-nosnippet>215</a>            </span>.broadcast_as((bh, windows, num_global, d))<span class="question-mark">?</span>;
+<a href=#216 id=216 data-nosnippet>216</a>        <span class="kw">let </span>v = Tensor::cat(<span class="kw-2">&amp;</span>[<span class="kw-2">&amp;</span>gv, <span class="kw-2">&amp;</span>lkv], <span class="number">2</span>)<span class="question-mark">?</span>;
+<a href=#217 id=217 data-nosnippet>217</a>        <span class="kw">let </span>out = mm(<span class="kw-2">&amp;</span>attn, <span class="kw-2">&amp;</span>v)<span class="question-mark">?</span>.reshape((b, h, len, d))<span class="question-mark">?</span>;
+<a href=#218 id=218 data-nosnippet>218</a>        <span class="kw">let </span>out = merge_heads(<span class="kw-2">&amp;</span>out)<span class="question-mark">?</span>.narrow(<span class="number">1</span>, <span class="number">0</span>, n)<span class="question-mark">?</span>;
+<a href=#219 id=219 data-nosnippet>219</a>        <span class="self">self</span>.to_out.forward(<span class="kw-2">&amp;</span>out)
+<a href=#220 id=220 data-nosnippet>220</a>    }
+<a href=#221 id=221 data-nosnippet>221</a>}
 </code></pre></div></section></main></body></html>
