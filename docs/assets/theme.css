@@ -483,3 +483,149 @@
 @media (max-width: 640px) {
   .ar-hero { padding: 1.5rem 1.2rem; }
 }
+
+/* --------------------------------------------------------------------------
+ * Grand Slam Value Stack, Obstacle Killers & Zero-Risk Guarantee
+ * -------------------------------------------------------------------------- */
+
+.ar-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  margin: 1rem 0 1.8rem;
+}
+
+.ar-stack-item {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 0.85rem;
+  align-items: center;
+  background: var(--ar-surface);
+  border: 1px solid var(--ar-border);
+  border-radius: var(--ar-radius);
+  padding: 0.95rem 1.15rem;
+  box-shadow: var(--ar-shadow-sm);
+  transition: border-color 0.14s ease, transform 0.14s ease;
+}
+
+.ar-stack-item:hover {
+  border-color: var(--ar-accent);
+  transform: translateY(-1px);
+}
+
+.ar-stack-item--bonus {
+  background: linear-gradient(90deg, var(--ar-accent-soft) 0%, var(--ar-surface) 38%);
+  border-color: var(--ar-accent-ring);
+}
+
+.ar-stack-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 9px;
+  font-family: var(--md-code-font-family, monospace);
+  font-size: 0.72rem;
+  font-weight: 800;
+  background: var(--ar-raised);
+  border: 1px solid var(--ar-border);
+  color: var(--ar-ink);
+}
+
+.ar-stack-item--bonus .ar-stack-num {
+  background: var(--ar-accent);
+  border-color: transparent;
+  color: #ffffff;
+}
+
+.ar-stack-body h3 {
+  margin: 0 0 0.2rem !important;
+  font-size: 0.88rem !important;
+  font-weight: 700;
+}
+
+.ar-stack-body p {
+  margin: 0 !important;
+  font-size: 0.75rem;
+  color: var(--ar-ink-2);
+  line-height: 1.5;
+}
+
+.ar-stack-tag {
+  font-family: var(--md-code-font-family, monospace);
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: var(--ar-green);
+  background: var(--ar-green-soft);
+  border: 1px solid rgba(5, 150, 105, 0.25);
+  border-radius: 999px;
+  padding: 0.22rem 0.68rem;
+  white-space: nowrap;
+}
+
+.ar-obstacles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr));
+  gap: 0.75rem;
+  margin: 1rem 0 1.8rem;
+}
+
+.ar-obstacle {
+  background: var(--ar-raised);
+  border: 1px solid var(--ar-border);
+  border-radius: var(--ar-radius);
+  padding: 0.95rem 1.05rem;
+}
+
+.ar-obstacle-q {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--ar-ink);
+  margin-bottom: 0.35rem;
+}
+
+.ar-obstacle-a {
+  font-size: 0.74rem;
+  color: var(--ar-ink-2);
+  line-height: 1.5;
+}
+
+.ar-guarantee {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  background:
+    radial-gradient(60% 100% at 100% 0%, var(--ar-green-soft) 0%, transparent 70%),
+    var(--ar-surface);
+  border: 1px solid rgba(5, 150, 105, 0.32);
+  border-radius: 14px;
+  padding: 1.3rem 1.45rem;
+  margin: 1.4rem 0 1.8rem;
+  box-shadow: var(--ar-shadow-md);
+}
+
+.ar-guarantee h3 {
+  margin: 0 0 0.3rem !important;
+  font-size: 0.98rem !important;
+  color: var(--ar-ink);
+}
+
+.ar-guarantee p {
+  margin: 0 !important;
+  font-size: 0.77rem;
+  color: var(--ar-ink-2);
+  max-width: 42rem;
+}
+
+@media (max-width: 640px) {
+  .ar-stack-item {
+    grid-template-columns: auto 1fr;
+  }
+  .ar-stack-tag {
+    grid-column: 2;
+    justify-self: start;
+  }
+}

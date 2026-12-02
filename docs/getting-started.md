@@ -1,13 +1,13 @@
 # Getting started
 
-Go from zero to a verified, cached, mixed-precision attention layer in three tiny steps.
+**From zero to a verified, cached, mixed-precision attention layer in 5 minutes — zero Python required.**
 
-## Step 1 (10 seconds): See the mechanism before writing code
+## Step 1 (10 seconds · zero install): Design or compare visually
 
-Not sure which attention variant fits your sequence length, memory budget, or inductive bias?
-Open the **[Attention explorer](visualizer.md)** — it runs 100% offline in your browser across all
-**42 mechanisms** so you can compare heatmaps, token arcs, entropy, and `n = 16k` compute ratios
-before writing a single line of Rust.
+Skip reading five papers before writing code. Pick your attention architecture visually in the
+**[AutoTransformer Studio](studio.md)**, compare 28 real frontier models' KV caches in the
+**[Real-world model atlas](models.md)**, or test all **42 mechanisms** live in the
+**[Attention explorer](visualizer.md)** — all 100% offline in your browser.
 
 ## Step 2 (60 seconds): Add the crate & run your first module
 

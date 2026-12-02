@@ -2,40 +2,46 @@
 
 # attention-rs
 
-**Production-grade attention mechanisms in pure Rust on [candle](https://github.com/huggingface/candle) — verified to `~1e-7` against PyTorch.**
+**Ship frontier attention in pure Rust on [candle](https://github.com/huggingface/candle) — in 5 minutes, not 5 months.**
 
-38+ attention architectures · 124/124 PyTorch parity checks · 5 serving KV caches · CUDA FlashAttention-2 & Metal SDPA · 42-mechanism offline visual lab
+38+ paper-exact architectures · 124/124 PyTorch parity (`~1e-7`) · 5 serving KV caches · CUDA FlashAttention-2 & Metal SDPA · Drag-and-drop AutoTransformer Studio + 1-click Google Colab
 
 [![CI](https://github.com/anas-rz/attention-rs/actions/workflows/ci.yml/badge.svg)](https://github.com/anas-rz/attention-rs/actions/workflows/ci.yml)
 [![Docs](https://github.com/anas-rz/attention-rs/actions/workflows/docs.yml/badge.svg)](https://anas-rz.github.io/attention-rs/)
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/anas-rz/attention-rs/blob/main/notebooks/auto_transformer_colab.ipynb)
 [![PyTorch Parity](https://img.shields.io/badge/PyTorch_parity-124%2F124_passing_(~1e--7)-2ea44f)](https://anas-rz.github.io/attention-rs/parity-log/)
-[![Tests](https://img.shields.io/badge/tests-170_passing_(incl._autograd)-2ea44f)](https://anas-rz.github.io/attention-rs/testing/)
-[![Explorer](https://img.shields.io/badge/Attention_Explorer-42_interactive_offline-f97316)](https://anas-rz.github.io/attention-rs/visualizer/)
+[![Tests](https://img.shields.io/badge/tests-170%2B_passing_(incl._autograd)-2ea44f)](https://anas-rz.github.io/attention-rs/testing/)
 [![Rust](https://img.shields.io/badge/Rust-2024_%7C_candle_0.11-dea584)](Cargo.toml)
 
-[**🧩 AutoTransformer Studio (Drag & Drop + Colab)**](https://anas-rz.github.io/attention-rs/studio/) · [**🚀 42-Mechanism Visualizer**](https://anas-rz.github.io/attention-rs/visualizer/) · [**🗺️ Model Atlas (28 Models)**](https://anas-rz.github.io/attention-rs/models/) · [**⚡ Serving Guide**](https://anas-rz.github.io/attention-rs/serving/)
+[**🧩 Launch AutoTransformer Studio**](https://anas-rz.github.io/attention-rs/studio/) · [**🔬 42-Mechanism Explorer**](https://anas-rz.github.io/attention-rs/visualizer/) · [**🗺️ 28-Model Attention Atlas**](https://anas-rz.github.io/attention-rs/models/) · [**⚡ Serving Guide**](https://anas-rz.github.io/attention-rs/serving/)
 
 </div>
 
 ---
 
-> **Three free interactive offline labs — zero install required:**
-> 1. **[AutoTransformer Studio (Drag-and-Drop AutoML)](https://anas-rz.github.io/attention-rs/studio/)** ([offline HTML](docs/assets/auto-studio/offline.html) · [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/anas-rz/attention-rs/blob/main/notebooks/auto_transformer_colab.ipynb)): drag-and-drop Text, Image, Audio, Video, or Multimodal Transformers, auto-pick optimal attention for your hardware, standardize datasets with **ATDS v1**, and download a 1-click Google Colab `.ipynb` or pure-Rust train/fine-tune/deploy project.
-> 2. **[Interactive Attention Explorer](https://anas-rz.github.io/attention-rs/visualizer/)** ([offline HTML](docs/assets/attention-viz/offline.html)): type your own sentence, drag temperature `τ`, compare any two of **42 attention mechanisms** side-by-side, inspect BertViz-style token arcs, or play Quiz Mode.
-> 3. **[Real-World Model Attention Atlas](https://anas-rz.github.io/attention-rs/models/)** ([offline HTML](docs/assets/model-atlas/offline.html)): inspect what **28 real open-weight & published models** (Amazon Ergo 1.1T, DeepSeek-V3/R1, Llama 3.1/4, Qwen3/Qwen3-Next, Gemma 2/3, gpt-oss, FLUX.1, AlphaFold2, …) actually use, simulate their KV cache from `4K` to `1M`, and copy their exact `attention-rs` Rust config in one click.
+## What you get in one crate (4–6 months of ML infra, free & open-source)
 
-## Why teams switch to `attention-rs`
+| Included Deliverable | What It Solves For You | Engineering Time Saved |
+|---|---|---|
+| **1. Core Attention Engine (38+ architectures)** | Llama-3/4 GQA & iRoPE, Amazon Ergo 3:1 SWA+NoPE, DeepSeek-V3 MLA & NSA, Qwen3-Next Gated DeltaNet, Diff Attention, MMDiT, FlexAttention, AlphaFold2 Evoformer + 3D IPA, and 25+ lucidrains classics behind one `SelfAttention` trait. | **10–16 weeks** |
+| **2. Production Serving & Kernel Kit** | 5 drop-in caches (`KvCache`, `SlidingWindowCache` + StreamingLLM sinks, zero-decompression `MlaCache`, INT8 `QuantizedKvCache`, `RecurrentCache`), vLLM COW `PagedKvPool`, ragged `varlen`, CUDA FlashAttention-2, Metal SDPA, split-K `FlashDecoding`. | **4–8 weeks** |
+| **3. AutoTransformer Studio + `ATDS v1` Data Standard** | 3-step drag-and-drop visual AutoML for Text, Image, Audio, Video & Multimodal → 1-click Google Colab `.ipynb` → Rust train, test, frozen-layer fine-tune & `.safetensors` deployment. | **2–4 weeks** |
+| **Bonus 1 · 42-Mechanism Offline Explorer** | Zero-dependency interactive browser lab (live tokens, temperature `τ`, BertViz arcs, Compare Mode, Quiz Mode). Open [`docs/assets/attention-viz/offline.html`](docs/assets/attention-viz/offline.html) with zero server. | **Included free** |
+| **Bonus 2 · 28-Model Real-World Atlas** | Live `4K–1M` KV cache simulator for Amazon Ergo 1.1T, DeepSeek-V3, Llama 3.1/4, Qwen3-Next, Gemma 3, gpt-oss, FLUX.1 & AlphaFold2 with 1-click Rust recipes ([offline HTML](docs/assets/model-atlas/offline.html)). | **Included free** |
+| **Bonus 3 · Zero-Copy PyTorch → Rust Bridge** | Train any of 23 sequence modules in Python and memory-map load into Rust via `MmapBundle` in 2 lines. | **23/23 verified E2E** |
 
-Most Rust attention snippets stop at a toy `Q @ K^T` demo — and shipping Python in production drags a multi-gigabyte runtime and silent layout bugs into every container. `attention-rs` is built for ML engineers who want **paper-exact numbers, real serving primitives, and zero silent footguns**:
+## Every reason Rust ML projects stall — eliminated
 
-| Without `attention-rs` | With `attention-rs` |
+| Common Blocker | How `attention-rs` Eliminates It |
 |---|---|
-| Ship a 2–4 GB Python/PyTorch container or hand-roll untested Rust ops | **Single native Rust binary** (`default-features = false` depends *only* on `candle-core` + `candle-nn`) |
-| Debug silent GQA (`i % kvh` vs `i / n_rep`), RoPE (interleaved vs half-split), and `F16` `-1e9` NaN bugs | **124/124 PyTorch parity fixtures** (`~1e-7` relative), explicit `AttentionConfig::huggingface`, `F16`/`BF16`-safe `F32` softmax accumulation, zero library `unwrap()` panics |
-| Reimplement KV caches, sliding windows, INT8 compression, MLA absorption, and PagedAttention per project | **5 drop-in caches** (`KvCache`, `SlidingWindowCache` + StreamingLLM sinks, zero-decompression `MlaCache`, INT8 `QuantizedKvCache`, constant-memory `RecurrentCache`) + COW `PagedKvPool` + ragged `varlen` |
-| Choose between research variety *or* modern kernels | **38+ architectures** (Llama-3 GQA, DeepSeek MLA/NSA, Differential Attention, Gated DeltaNet, MMDiT, AlphaFold2 IPA/Evoformer, lucidrains classics) + **FlexAttention**, **CUDA FlashAttention-2**, **Apple Metal SDPA**, and **split-K FlashDecoding** |
-| Naive `O(n²)` causal linear scans that crawl on long contexts | **Chunkwise parallel causal scan:** **86.6× faster than earlier Rust** and **~14× faster than PyTorch CPU** at `n = 4096` (`160.9 ms` vs `2,237.2 ms`, verified `max_diff = 1.31e-6`) |
-| Wonder whether `backward()` silently drops gradients | **Central finite-difference autograd tests** across 8 core modules (automatically switching out of Candle's non-differentiable `softmax_last_dim` when `track_op()` is active) |
+| *“Will numerical differences break my pretrained weights?”* | **124/124 PyTorch parity fixtures** load real PyTorch weights and verify `~1e-7` relative accuracy. |
+| *“Will `F16`/`BF16` silently explode to `NaN`?”* | `F32`-accumulated softmax/online-softmax/norms + `F16`-safe clamping verified by automated mixed-precision tests. |
+| *“Will `backward()` silently drop gradients?”* | Automatically switches to differentiable softmax when `track_op()` is active — verified by **central finite-difference gradient tests** across 8 core modules. |
+| *“Will causal linear attention crawl on long contexts?”* | **Chunkwise parallel causal scan:** **86.6× faster than earlier Rust** and **13.9× faster than PyTorch CPU** at `n = 4096` (`160.9 ms` vs `2,237.2 ms`, `max_diff = 1.31e-6`). |
+| *“What if I don’t have a local GPU or hate dataset glue code?”* | Standardized **`ATDS v1`** (`manifest.json` + `.safetensors`) + `prepare_data.py` templates + **1-click Google Colab `.ipynb`** export straight from the Studio. |
+| *“Will this bloat my binary or lock me in?”* | `default-features = false` depends **only** on `candle-core` + `candle-nn`. Plain `.safetensors` weights, standard HF/lucidrains parameter names, zero library panics. |
+
+**Zero-Risk Guarantee:** Evaluate all 3 interactive labs in **10 seconds** without installing anything · verify locally in **60 seconds** with zero Python (`cargo test`) · deploy with **zero lock-in** (plain `.safetensors` + 2 core crates).
 
 **Parity notes & benchmarks:** Every deliberate divergence from PyTorch (including upstream bugs fixed vs. preserved for checkpoint compatibility) is documented in [Differences from PyTorch](https://anas-rz.github.io/attention-rs/deviations/), and [Benchmarks](https://anas-rz.github.io/attention-rs/benchmarks/) report full reproducible Rust vs. PyTorch timings across CPU and GPU.
 

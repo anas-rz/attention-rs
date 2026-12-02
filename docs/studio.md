@@ -6,9 +6,9 @@ hide:
 
 <div class="ar-page-banner" markdown="0">
   <div>
-    <div class="ar-eyebrow">Drag-and-Drop AutoML · 5 Modalities · 1-Click Google Colab</div>
+    <div class="ar-eyebrow">Idea → Trained .safetensors in One Afternoon · Zero Boilerplate · Free Google Colab</div>
     <h1>AutoTransformer Studio</h1>
-    <p>Pick a modality and proven attention blueprint, drag blocks to customize your stack, and export a ready-to-run Google Colab notebook, standardized ATDS v1 data pipeline, and native Rust deployment code.</p>
+    <p>Skip weeks of PyTorch boilerplate and dataset glue code. Pick a proven blueprint (Amazon Ergo, DeepSeek MLA, Llama 3, Qwen3-Next, ViT, Audio AST, Video, or MMDiT), drag blocks to customize, and download a 1-click Google Colab notebook that trains, fine-tunes, and exports a single native Rust-deployable <code>.safetensors</code> file.</p>
   </div>
 </div>
 
