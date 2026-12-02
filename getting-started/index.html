@@ -726,6 +726,33 @@
   
   
     <li class="md-nav__item">
+      <a href="../bridge/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    From PyTorch to Rust
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../checkpoints/" class="md-nav__link">
         
   
@@ -734,6 +761,33 @@
     
   
     Checkpoints
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../benchmarks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Benchmarks
   
 
     
@@ -995,8 +1049,10 @@
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="n">candle-core</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"0.11.1"</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="n">candle-nn</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"0.11.1"</span>
 </code></pre></div>
-<p>The crate uses the Rust 2024 edition, so it needs Rust 1.85 or newer. It has no dependencies
-beyond candle.</p>
+<p>The crate uses the Rust 2024 edition, so it needs Rust 1.85 or newer. Besides candle, it depends
+only on <code>serde_json</code> and <code>safetensors</code>, for the default <code>bundle</code> feature, which loads layers trained
+in PyTorch (<a href="../bridge/">From PyTorch to Rust</a>). To build without them, use
+<code>default-features = false</code>.</p>
 <h2 id="a-first-module">A first module<a class="headerlink" href="#a-first-module" title="Permanent link">&para;</a></h2>
 <p>Every module is built from a <code>VarBuilder</code>. A builder backed by a fresh <code>VarMap</code> creates new
 (randomly initialised) parameters; one backed by a safetensors file

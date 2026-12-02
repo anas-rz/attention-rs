@@ -624,6 +624,33 @@
   
   
     <li class="md-nav__item">
+      <a href="../bridge/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    From PyTorch to Rust
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../checkpoints/" class="md-nav__link">
         
   
@@ -632,6 +659,33 @@
     
   
     Checkpoints
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../benchmarks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Benchmarks
   
 
     
@@ -1017,6 +1071,11 @@ the outputs match.</p>
 </li>
 <li>
 <p>if it fails, go back to step 2</p>
+</li>
+<li>
+<p>for a sequence layer (<code>SelfAttention</code>): also map its config in <code>src/bundle.rs</code>, add it to
+     <code>SEQUENCE_MODULES</code> in <code>python/attention_rs_bridge/__init__.py</code>, and add a case to
+     <code>BRIDGE_CASES</code> in <code>parity/generate.py</code></p>
 </li>
 <li>
 <p><strong>Update the docs:</strong> in README.md, the Implemented table, any deviations, and the parity test

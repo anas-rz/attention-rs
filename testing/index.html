@@ -624,6 +624,33 @@
   
   
     <li class="md-nav__item">
+      <a href="../bridge/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    From PyTorch to Rust
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../checkpoints/" class="md-nav__link">
         
   
@@ -632,6 +659,33 @@
     
   
     Checkpoints
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../benchmarks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Benchmarks
   
 
     
@@ -990,9 +1044,12 @@
 
 
 <h1 id="testing">Testing<a class="headerlink" href="#testing" title="Permanent link">&para;</a></h1>
-<p><code>cargo test</code> runs two suites:</p>
+<p><code>cargo test</code> runs three suites:</p>
 <ul>
 <li><strong>parity tests</strong> against the PyTorch packages (<code>tests/parity.rs</code>);</li>
+<li><strong>bridge tests</strong> (<code>tests/bridge.rs</code>): layers built with <code>attention_rs_bridge.SelfAttention</code>, saved
+  with <code>save_bundle</code> and loaded with <code>Bundle::load</code>, one per supported module (see
+  <a href="../bridge/#what-is-checked">From PyTorch to Rust</a>);</li>
 <li><strong>property tests</strong> that need no reference (<code>tests/attention.rs</code>).</li>
 </ul>
 <h2 id="parity-with-pytorch">Parity with PyTorch<a class="headerlink" href="#parity-with-pytorch" title="Permanent link">&para;</a></h2>

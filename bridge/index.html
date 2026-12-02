@@ -1,0 +1,1511 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Attention mechanisms in Rust on candle, ported from lucidrains' PyTorch implementations and checked against them.">
+      
+      
+      
+        <link rel="canonical" href="https://anas-rz.github.io/attention-rs/bridge/">
+      
+      
+        <link rel="prev" href="../modules/building-blocks/">
+      
+      
+        <link rel="next" href="../checkpoints/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>From PyTorch to Rust - attention-rs</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="deep-orange" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#from-pytorch-to-rust" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="attention-rs" class="md-header__button md-logo" aria-label="attention-rs" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            attention-rs
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              From PyTorch to Rust
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="deep-orange" data-md-color-accent="indigo"  aria-label="Dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="deep-orange" data-md-color-accent="indigo"  aria-label="Light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/anas-rz/attention-rs" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    anas-rz/attention-rs
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="attention-rs" class="md-nav__button md-logo" aria-label="attention-rs" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    attention-rs
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/anas-rz/attention-rs" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    anas-rz/attention-rs
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../getting-started/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting started
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../concepts/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Concepts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Modules
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Modules
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../modules/mha/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Multi-head attention
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../modules/efficient/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Efficient attention
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../modules/sparse/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Content-based sparse attention
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../modules/recurrence/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory and recurrence
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../modules/latent/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Latent and cross-attention
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../modules/vision/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Vision and video
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../modules/alphafold/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AlphaFold2
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../modules/building-blocks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Building blocks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    From PyTorch to Rust
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    From PyTorch to Rust
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#the-python-side" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The Python side
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="The Python side">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#layers" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Layers
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#bundles" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Bundles
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-rust-side" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The Rust side
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#example-a-character-level-language-model" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Example: a character-level language model
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#supported-layers-and-their-config-keys" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Supported layers and their config keys
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-is-checked" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What is checked
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#limits" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Limits
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../checkpoints/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Checkpoints
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../benchmarks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Benchmarks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../deviations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Differences from PyTorch
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../testing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Testing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../parity-log/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Parity log
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../contributing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Contributing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#the-python-side" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The Python side
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="The Python side">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#layers" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Layers
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#bundles" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Bundles
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-rust-side" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The Rust side
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#example-a-character-level-language-model" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Example: a character-level language model
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#supported-layers-and-their-config-keys" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Supported layers and their config keys
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-is-checked" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What is checked
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#limits" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Limits
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+    <a href="https://github.com/anas-rz/attention-rs/edit/main/docs/bridge.md" title="Edit this page" class="md-content__button md-icon" rel="edit">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M10 20H6V4h7v5h5v3.1l2-2V8l-6-6H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h4zm10.2-7c.1 0 .3.1.4.2l1.3 1.3c.2.2.2.6 0 .8l-1 1-2.1-2.1 1-1c.1-.1.2-.2.4-.2m0 3.9L14.1 23H12v-2.1l6.1-6.1z"/></svg>
+    </a>
+  
+  
+
+
+<h1 id="from-pytorch-to-rust">From PyTorch to Rust<a class="headerlink" href="#from-pytorch-to-rust" title="Permanent link">&para;</a></h1>
+<p>Train in PyTorch and serve from Rust. The two sides share one file format, the <strong>bundle</strong>:</p>
+<pre class="mermaid"><code>flowchart LR
+    A["PyTorch model&lt;br/&gt;(attention_rs_bridge.SelfAttention layers)"] --&gt;|"save_bundle(path, model, config)"| B[("bundle.safetensors&lt;br/&gt;weights + JSON config")]
+    B --&gt;|"Bundle::load(path)"| C["Rust model&lt;br/&gt;(bundle::build_self_attention)"]
+    C --&gt; D["serve: HTTP, CLI, batch jobs"]</code></pre>
+<p>A bundle is a safetensors file. It holds:</p>
+<ul>
+<li>the model's <code>state_dict</code>, with every key prefixed <code>model.</code>;</li>
+<li>optional extra tensors, such as a reference input and its output;</li>
+<li>a JSON <code>config</code> in the file's metadata.</li>
+</ul>
+<p>The parity fixtures use the same format, so the Rust loader is checked by every parity case.</p>
+<h2 id="the-python-side">The Python side<a class="headerlink" href="#the-python-side" title="Permanent link">&para;</a></h2>
+<p>The package <code>attention_rs_bridge</code> is in <code>python/</code>. It needs <code>torch</code> and <code>safetensors</code>, plus the
+lucidrains package of each module you use. <code>parity/requirements.txt</code> pins the versions the tests
+run against.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </span>python<span class="w">          </span><span class="c1"># or: sys.path.insert(0, "&lt;repo&gt;/python")</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>pip<span class="w"> </span>install<span class="w"> </span>-r<span class="w"> </span>parity/requirements.txt
+</code></pre></div>
+<h3 id="layers">Layers<a class="headerlink" href="#layers" title="Permanent link">&para;</a></h3>
+<p><code>SelfAttention(config)</code> returns the lucidrains module for a config. Its <code>forward(x, mask=None)</code>
+computes exactly what Rust's <code>SelfAttention::forward</code> computes for the same config, so a model
+built from these layers can be rebuilt in Rust from the same config.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">torch</span><span class="o">,</span><span class="w"> </span><span class="nn">torch.nn</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">nn</span>
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">attention_rs_bridge</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">bridge</span>
+<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a>
+<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="n">cfg</span> <span class="o">=</span> <span class="nb">dict</span><span class="p">(</span><span class="n">module</span><span class="o">=</span><span class="s2">"mha"</span><span class="p">,</span> <span class="n">dim</span><span class="o">=</span><span class="mi">256</span><span class="p">,</span> <span class="n">heads</span><span class="o">=</span><span class="mi">8</span><span class="p">,</span> <span class="n">dim_head</span><span class="o">=</span><span class="mi">32</span><span class="p">,</span> <span class="n">causal</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">rotary_dim</span><span class="o">=</span><span class="mi">16</span><span class="p">)</span>
+<a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a>
+<a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a><span class="k">class</span><span class="w"> </span><span class="nc">Block</span><span class="p">(</span><span class="n">nn</span><span class="o">.</span><span class="n">Module</span><span class="p">):</span>
+<a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a>    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+<a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a>        <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="fm">__init__</span><span class="p">()</span>
+<a id="__codelineno-1-9" name="__codelineno-1-9" href="#__codelineno-1-9"></a>        <span class="bp">self</span><span class="o">.</span><span class="n">norm</span> <span class="o">=</span> <span class="n">nn</span><span class="o">.</span><span class="n">LayerNorm</span><span class="p">(</span><span class="mi">256</span><span class="p">)</span>
+<a id="__codelineno-1-10" name="__codelineno-1-10" href="#__codelineno-1-10"></a>        <span class="bp">self</span><span class="o">.</span><span class="n">attn</span> <span class="o">=</span> <span class="n">bridge</span><span class="o">.</span><span class="n">SelfAttention</span><span class="p">(</span><span class="n">cfg</span><span class="p">)</span>      <span class="c1"># an ordinary nn.Module: train it, .to("cuda"), ...</span>
+<a id="__codelineno-1-11" name="__codelineno-1-11" href="#__codelineno-1-11"></a>        <span class="bp">self</span><span class="o">.</span><span class="n">ff</span> <span class="o">=</span> <span class="n">nn</span><span class="o">.</span><span class="n">Sequential</span><span class="p">(</span><span class="n">nn</span><span class="o">.</span><span class="n">Linear</span><span class="p">(</span><span class="mi">256</span><span class="p">,</span> <span class="mi">1024</span><span class="p">),</span> <span class="n">nn</span><span class="o">.</span><span class="n">GELU</span><span class="p">(),</span> <span class="n">nn</span><span class="o">.</span><span class="n">Linear</span><span class="p">(</span><span class="mi">1024</span><span class="p">,</span> <span class="mi">256</span><span class="p">))</span>
+<a id="__codelineno-1-12" name="__codelineno-1-12" href="#__codelineno-1-12"></a>
+<a id="__codelineno-1-13" name="__codelineno-1-13" href="#__codelineno-1-13"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">forward</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">x</span><span class="p">,</span> <span class="n">mask</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
+<a id="__codelineno-1-14" name="__codelineno-1-14" href="#__codelineno-1-14"></a>        <span class="n">x</span> <span class="o">=</span> <span class="n">x</span> <span class="o">+</span> <span class="bp">self</span><span class="o">.</span><span class="n">attn</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">norm</span><span class="p">(</span><span class="n">x</span><span class="p">),</span> <span class="n">mask</span><span class="p">)</span>
+<a id="__codelineno-1-15" name="__codelineno-1-15" href="#__codelineno-1-15"></a>        <span class="k">return</span> <span class="n">x</span> <span class="o">+</span> <span class="bp">self</span><span class="o">.</span><span class="n">ff</span><span class="p">(</span><span class="n">x</span><span class="p">)</span>
+<a id="__codelineno-1-16" name="__codelineno-1-16" href="#__codelineno-1-16"></a>
+<a id="__codelineno-1-17" name="__codelineno-1-17" href="#__codelineno-1-17"></a><span class="n">model</span> <span class="o">=</span> <span class="n">Block</span><span class="p">()</span>
+<a id="__codelineno-1-18" name="__codelineno-1-18" href="#__codelineno-1-18"></a><span class="c1"># ... train ...</span>
+<a id="__codelineno-1-19" name="__codelineno-1-19" href="#__codelineno-1-19"></a><span class="n">bridge</span><span class="o">.</span><span class="n">save_bundle</span><span class="p">(</span><span class="s2">"block.safetensors"</span><span class="p">,</span> <span class="n">model</span><span class="p">,</span> <span class="p">{</span><span class="s2">"attention"</span><span class="p">:</span> <span class="n">cfg</span><span class="p">})</span>
+</code></pre></div>
+<p>The returned object <em>is</em> the lucidrains module; only its <code>forward</code> is replaced. So its
+<code>state_dict</code> has the lucidrains parameter names, it trains like any module, and positional
+helpers (rotary tables, ALiBi) move with <code>.to(device)</code> but aren't exported. They have no learned
+weights, and Rust recomputes them.</p>
+<p><code>build_module(config)</code> returns the plain lucidrains module for any config, including those that
+aren't sequence layers (AlphaFold2, IPA, axial, ISAB, …). Build those in Rust with their typed
+constructors from <code>Bundle::var_builder</code>.</p>
+<h3 id="bundles">Bundles<a class="headerlink" href="#bundles" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="n">bridge</span><span class="o">.</span><span class="n">save_bundle</span><span class="p">(</span><span class="n">path</span><span class="p">,</span> <span class="n">model</span><span class="p">,</span> <span class="n">config</span><span class="p">,</span> <span class="n">tensors</span><span class="o">=</span><span class="p">{</span><span class="s2">"x"</span><span class="p">:</span> <span class="n">x</span><span class="p">,</span> <span class="s2">"y"</span><span class="p">:</span> <span class="n">y</span><span class="p">})</span>   <span class="c1"># model or state_dict</span>
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="n">state</span><span class="p">,</span> <span class="n">config</span><span class="p">,</span> <span class="n">tensors</span> <span class="o">=</span> <span class="n">bridge</span><span class="o">.</span><span class="n">load_bundle</span><span class="p">(</span><span class="n">path</span><span class="p">)</span>                   <span class="c1"># e.g. to resume in PyTorch</span>
+</code></pre></div>
+<p><code>config</code> is any JSON-serialisable dict. For a single layer, use the layer config itself. For a
+model, nest the layer configs in your own config (as above), so the Rust side can find them.</p>
+<h2 id="the-rust-side">The Rust side<a class="headerlink" href="#the-rust-side" title="Permanent link">&para;</a></h2>
+<p><code>attention_rs::bundle</code> is behind the <code>bundle</code> feature, which is on by default.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="k">use</span><span class="w"> </span><span class="n">attention_rs</span><span class="p">::</span><span class="n">bundle</span><span class="p">::{</span><span class="n">Bundle</span><span class="p">,</span><span class="w"> </span><span class="n">build_self_attention</span><span class="p">};</span>
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="k">use</span><span class="w"> </span><span class="n">candle_core</span><span class="p">::{</span><span class="n">DType</span><span class="p">,</span><span class="w"> </span><span class="n">Device</span><span class="p">};</span>
+<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a>
+<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="kd">let</span><span class="w"> </span><span class="n">bundle</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">Bundle</span><span class="p">::</span><span class="n">load</span><span class="p">(</span><span class="s">"block.safetensors"</span><span class="p">,</span><span class="w"> </span><span class="o">&amp;</span><span class="n">Device</span><span class="p">::</span><span class="n">Cpu</span><span class="p">)</span><span class="o">?</span><span class="p">;</span>
+<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="kd">let</span><span class="w"> </span><span class="n">vb</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">bundle</span><span class="p">.</span><span class="n">var_builder</span><span class="p">(</span><span class="n">DType</span><span class="p">::</span><span class="n">F32</span><span class="p">);</span><span class="w">           </span><span class="c1">// weights, `model.` stripped</span>
+<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a><span class="kd">let</span><span class="w"> </span><span class="n">attn</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">build_self_attention</span><span class="p">(</span><span class="o">&amp;</span><span class="n">bundle</span><span class="p">.</span><span class="n">config</span><span class="p">()[</span><span class="s">"attention"</span><span class="p">],</span><span class="w"> </span><span class="n">vb</span><span class="p">.</span><span class="n">pp</span><span class="p">(</span><span class="s">"attn"</span><span class="p">))</span><span class="o">?</span><span class="p">;</span>
+<a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a><span class="kd">let</span><span class="w"> </span><span class="n">y</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">attn</span><span class="p">.</span><span class="n">forward</span><span class="p">(</span><span class="o">&amp;</span><span class="n">x</span><span class="p">,</span><span class="w"> </span><span class="nb">None</span><span class="p">)</span><span class="o">?</span><span class="p">;</span>
+</code></pre></div>
+<table>
+<thead>
+<tr>
+<th>API</th>
+<th>Use</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Bundle::load(path, &amp;device)</code>, <code>Bundle::from_bytes</code></td>
+<td>read a bundle</td>
+</tr>
+<tr>
+<td><code>bundle.config()</code></td>
+<td>the JSON config (<code>serde_json::Value</code>)</td>
+</tr>
+<tr>
+<td><code>bundle.var_builder(dtype)</code></td>
+<td>a <code>VarBuilder</code> over the weights, for any module or candle-nn layer</td>
+</tr>
+<tr>
+<td><code>bundle.tensor(name)</code></td>
+<td>an extra tensor saved with the weights</td>
+</tr>
+<tr>
+<td><code>bundle.self_attention()</code></td>
+<td>when the bundle is one layer: build it</td>
+</tr>
+<tr>
+<td><code>bundle::build_self_attention(cfg, vb)</code></td>
+<td>build a sequence layer from its config; returns <code>Box&lt;dyn SelfAttention + Send + Sync&gt;</code></td>
+</tr>
+<tr>
+<td><code>bundle::attention_config(cfg)</code>, <code>bundle::lsh_config(cfg)</code></td>
+<td>typed configs, e.g. for cross-attention or explicit LSH rotations</td>
+</tr>
+</tbody>
+</table>
+<p>The rest of a model (embeddings, norms, feed-forward layers, heads) is ordinary candle-nn, loaded
+from the same <code>VarBuilder</code> under the PyTorch names. A missing parameter or a shape mismatch is an
+error when the model is built.</p>
+<h2 id="example-a-character-level-language-model">Example: a character-level language model<a class="headerlink" href="#example-a-character-level-language-model" title="Permanent link">&para;</a></h2>
+<p><code>examples/char_lm/</code> is a complete example. It trains a small character-level language model on this
+repository's documentation, exports it, checks it, generates text and serves it over HTTP.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="c1"># 1. train in PyTorch (a few minutes on a laptop CPU) and export the bundle</span>
+<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>parity/.venv/bin/python<span class="w"> </span>examples/char_lm/train.py<span class="w"> </span>--out<span class="w"> </span>char_lm.safetensors
+<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a>
+<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a><span class="c1"># 2. check that Rust computes the same model: compares against logits PyTorch saved in the bundle</span>
+<a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a>cargo<span class="w"> </span>run<span class="w"> </span>--release<span class="w"> </span>--example<span class="w"> </span>char_lm<span class="w"> </span>--<span class="w"> </span>check<span class="w"> </span>char_lm.safetensors
+<a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a>
+<a id="__codelineno-4-7" name="__codelineno-4-7" href="#__codelineno-4-7"></a><span class="c1"># 3. generate, or serve</span>
+<a id="__codelineno-4-8" name="__codelineno-4-8" href="#__codelineno-4-8"></a>cargo<span class="w"> </span>run<span class="w"> </span>--release<span class="w"> </span>--example<span class="w"> </span>char_lm<span class="w"> </span>--<span class="w"> </span>generate<span class="w"> </span>char_lm.safetensors<span class="w"> </span><span class="s2">"Attention is"</span><span class="w"> </span><span class="m">200</span>
+<a id="__codelineno-4-9" name="__codelineno-4-9" href="#__codelineno-4-9"></a>cargo<span class="w"> </span>run<span class="w"> </span>--release<span class="w"> </span>--example<span class="w"> </span>char_lm<span class="w"> </span>--<span class="w"> </span>serve<span class="w"> </span>char_lm.safetensors<span class="w"> </span><span class="m">127</span>.0.0.1:8080
+<a id="__codelineno-4-10" name="__codelineno-4-10" href="#__codelineno-4-10"></a>curl<span class="w"> </span><span class="s1">'http://127.0.0.1:8080/generate?prompt=Attention%20is&amp;tokens=100&amp;temperature=0.8'</span>
+</code></pre></div>
+<p>To train with a different attention layer, pass <code>--attention local_mha</code> (or <code>linear</code>,
+<code>performer</code>, <code>flash</code>). The Rust side reads the layer type from the bundle, so it needs no changes.</p>
+<p>The model (<code>CharLM</code> in <code>train.py</code>, <code>CharLm</code> in <code>main.rs</code>) has:</p>
+<ul>
+<li>token and learned position embeddings;</li>
+<li><code>depth</code> pre-norm blocks of attention plus a GELU feed-forward;</li>
+<li>a final LayerNorm and a linear head.</li>
+</ul>
+<p>The server is a small <code>std::net</code> HTTP loop that shares one model across connection threads. It
+shows the pattern rather than being a production server. Generation reruns the whole context for
+each new character, since there is no KV cache yet.</p>
+<h2 id="supported-layers-and-their-config-keys">Supported layers and their config keys<a class="headerlink" href="#supported-layers-and-their-config-keys" title="Permanent link">&para;</a></h2>
+<p>Every config has <code>module</code>, <code>dim</code>, <code>heads</code> and <code>dim_head</code>; GAU and FLASH are single-headed and take
+no <code>heads</code> or <code>dim_head</code>. Configs may carry extra keys, which both sides ignore. Boolean keys left
+out of a Rust config default to <code>false</code>, but the Python builders require the keys listed here.</p>
+<table>
+<thead>
+<tr>
+<th><code>module</code></th>
+<th>lucidrains class</th>
+<th>Other keys</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>mha</code></td>
+<td><code>x_transformers.Attention</code></td>
+<td><code>causal</code>; optional <code>kv_heads</code>, <code>rotary_dim</code>, <code>alibi</code>, <code>rel_pos</code> (<code>{"kind": "t5", num_buckets, max_distance}</code> or <code>{"kind": "dynamic", dim, depth, log_distance, norm}</code>), <code>xt</code> (x-transformers kwargs)</td>
+</tr>
+<tr>
+<td><code>memory_efficient</code></td>
+<td><code>memory_efficient_attention_pytorch.Attention</code></td>
+<td><code>causal</code>, <code>q_bucket_size</code>, <code>k_bucket_size</code></td>
+</tr>
+<tr>
+<td><code>linear</code></td>
+<td><code>linear_attention_transformer.SelfAttention</code></td>
+<td><code>causal</code></td>
+</tr>
+<tr>
+<td><code>performer</code></td>
+<td><code>performer_pytorch.SelfAttention</code></td>
+<td><code>causal</code>, <code>nb_features</code>; Rust only: <code>causal_key_stabilizer</code> (<code>"per_sequence"</code>, default, as PyTorch; or <code>"none"</code>)</td>
+</tr>
+<tr>
+<td><code>linformer</code></td>
+<td><code>linformer.LinformerSelfAttention</code></td>
+<td><code>seq_len</code>, <code>k</code>, <code>share_kv</code></td>
+</tr>
+<tr>
+<td><code>nystrom</code></td>
+<td><code>nystrom_attention.NystromAttention</code></td>
+<td><code>num_landmarks</code>, <code>pinv_iterations</code>, <code>residual</code>, <code>residual_conv_kernel</code></td>
+</tr>
+<tr>
+<td><code>local_mha</code></td>
+<td><code>local_attention.LocalMHA</code></td>
+<td><code>causal</code>, <code>window_size</code>, <code>exact_windowsize</code></td>
+</tr>
+<tr>
+<td><code>fastformer</code></td>
+<td><code>fast_transformer_pytorch.FastAttention</code></td>
+<td><code>rotary</code>, <code>n</code> (max length)</td>
+</tr>
+<tr>
+<td><code>memory_compressed</code></td>
+<td><code>memory_compressed_attention.MemoryCompressedAttention</code></td>
+<td><code>causal</code>, <code>compression_factor</code></td>
+</tr>
+<tr>
+<td><code>rela</code></td>
+<td><code>rela_transformer.ReLA</code></td>
+<td><code>causal</code>, <code>num_memory_kv</code>, <code>relu_squared</code></td>
+</tr>
+<tr>
+<td><code>gau</code></td>
+<td><code>flash_pytorch.GAU</code></td>
+<td><code>causal</code>, <code>query_key_dim</code>, <code>add_residual</code>, <code>laplace</code>, <code>norm</code> (<code>"layer"</code> / <code>"scale"</code>)</td>
+</tr>
+<tr>
+<td><code>flash</code></td>
+<td><code>flash_pytorch.FLASH</code></td>
+<td><code>causal</code>, <code>group_size</code>, <code>query_key_dim</code>, <code>norm</code>, <code>shift_tokens</code>, <code>laplace</code>, <code>reduce_group</code>; optional <code>rotary_dim</code></td>
+</tr>
+<tr>
+<td><code>long_short</code></td>
+<td><code>long_short_transformer.LongShortAttention</code></td>
+<td><code>causal</code>, <code>window_size</code>, <code>segment_size</code>, <code>r</code></td>
+</tr>
+<tr>
+<td><code>h_transformer</code></td>
+<td><code>h_transformer_1d.HAttention1D</code></td>
+<td><code>block_size</code>, <code>rotary</code></td>
+</tr>
+<tr>
+<td><code>agent</code></td>
+<td><code>agent_attention_pytorch.AgentSelfAttention</code></td>
+<td><code>num_agent_tokens</code>, <code>talking_heads</code>, <code>gate</code></td>
+</tr>
+<tr>
+<td><code>taylor</code></td>
+<td><code>taylor_series_linear_attention.TaylorSeriesLinearAttn</code></td>
+<td><code>one_headed_kv</code>, <code>rotary_emb</code>, <code>gate_value_heads</code>, <code>prenorm</code>, <code>shift_tokens</code>, <code>remove_even_power_dups</code></td>
+</tr>
+<tr>
+<td><code>infini</code></td>
+<td><code>infini_transformer_pytorch.CausalAttention</code></td>
+<td><code>segment_len</code>, <code>use_mem_delta_rule</code>, <code>learned_delta_update</code></td>
+</tr>
+<tr>
+<td><code>perceiver</code></td>
+<td><code>perceiver_pytorch.Attention</code> (or <code>PreNorm</code>)</td>
+<td><code>queries_contribute_kv</code>, <code>prenorm</code>, <code>inverted</code> (must be false for a layer)</td>
+</tr>
+<tr>
+<td><code>sinkhorn</code></td>
+<td><code>sinkhorn_transformer.SinkhornSelfAttention</code></td>
+<td><code>causal</code>, <code>n</code> (max length), <code>bucket_size</code>, <code>n_top_buckets</code>, <code>n_sortcut</code>, <code>simple_sort_net</code>, <code>n_local_attn_heads</code>; optional <code>kv_bucket_size</code></td>
+</tr>
+<tr>
+<td><code>routing</code></td>
+<td><code>routing_transformer.SelfAttention</code></td>
+<td><code>causal</code>, <code>n</code> (max length), <code>window_size</code>, <code>local_attn_heads</code>, <code>shared_qk</code>, <code>rotary</code>; optional <code>local_attn_window_size</code>, <code>local_attn_radius_blocks</code>, <code>num_mem_kv</code></td>
+</tr>
+<tr>
+<td><code>reformer</code></td>
+<td><code>reformer_pytorch.LSHSelfAttention</code></td>
+<td><code>causal</code>, <code>bucket_size</code>, <code>n_hashes</code>, <code>rotations_per_head</code>, <code>attend_across_buckets</code>, <code>num_mem_kv</code>, <code>one_value_head</code>, <code>use_full_attn</code>, <code>rotary</code></td>
+</tr>
+<tr>
+<td><code>nsa</code></td>
+<td><code>native_sparse_attention_pytorch.SparseAttention</code></td>
+<td><code>causal</code>, <code>sliding_window_size</code>, <code>compress_block_size</code>, <code>compress_block_sliding_stride</code>, <code>selection_block_size</code>, <code>num_selected_blocks</code>; optional <code>kv_heads</code>, <code>num_compressed_mem_kv</code>, <code>use_diff_topk</code>, <code>share_selected_kv</code></td>
+</tr>
+<tr>
+<td><code>block_recurrent</code></td>
+<td><code>block_recurrent_transformer_pytorch.AttentionBlock</code></td>
+<td><code>block_width</code>, <code>num_state_vectors</code>, <code>qk_rmsnorm</code>, <code>xpos_scale_base</code></td>
+</tr>
+</tbody>
+</table>
+<h2 id="what-is-checked">What is checked<a class="headerlink" href="#what-is-checked" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>Every supported module, end to end.</strong> <code>parity/generate.py</code> builds each module with
+  <code>SelfAttention(config)</code> and writes it with <code>save_bundle</code>. A fresh layer loads it back with
+  <code>load_bundle</code> (strictly) and must give the same output. Then <code>tests/bridge.rs</code> loads each bundle
+  with <code>Bundle::load</code> and must reproduce the PyTorch output. The differences are between 2e-8 and
+  1.3e-5, within the parity tolerance.</li>
+<li><strong>The config mapping.</strong> The 125 parity cases build their Rust layers through
+  <code>bundle::build_self_attention</code>. Mutating the mapping, for example by ignoring a config key, makes
+  parity cases fail.</li>
+<li><strong>The example model.</strong> <code>char_lm check</code> compares Rust's logits with PyTorch's on the prompt saved
+  in the bundle.</li>
+</ul>
+<h2 id="limits">Limits<a class="headerlink" href="#limits" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>Inference only.</strong> The weights are trained in PyTorch; nothing here trains in Rust.</li>
+<li><strong>f32 on the CPU is what's tested.</strong> Other candle devices and dtypes work as far as candle
+  supports the operations, but they aren't compared against PyTorch.</li>
+<li><strong>Reformer's LSH path is not deterministic in PyTorch.</strong> PyTorch draws new random rotations on
+  every call, while Rust uses fixed seeded ones, so outputs match only on the exact-attention
+  path.</li>
+<li><strong>Training-time behaviour isn't exported.</strong> This covers dropout, Routing's k-means EMA updates
+  and commitment loss. The Rust side runs the eval-mode forward.</li>
+</ul>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../modules/building-blocks/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Building blocks">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Building blocks
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../checkpoints/" class="md-footer__link md-footer__link--next" aria-label="Next: Checkpoints">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                Checkpoints
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["content.code.copy", "content.action.edit", "navigation.sections", "navigation.top", "navigation.footer", "search.highlight", "toc.follow"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>

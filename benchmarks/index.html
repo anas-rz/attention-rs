@@ -1,0 +1,2080 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Attention mechanisms in Rust on candle, ported from lucidrains' PyTorch implementations and checked against them.">
+      
+      
+      
+        <link rel="canonical" href="https://anas-rz.github.io/attention-rs/benchmarks/">
+      
+      
+        <link rel="prev" href="../checkpoints/">
+      
+      
+        <link rel="next" href="../deviations/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>Benchmarks - attention-rs</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="deep-orange" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#benchmarks-rust-vs-pytorch" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="attention-rs" class="md-header__button md-logo" aria-label="attention-rs" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            attention-rs
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Benchmarks
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="deep-orange" data-md-color-accent="indigo"  aria-label="Dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="deep-orange" data-md-color-accent="indigo"  aria-label="Light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/anas-rz/attention-rs" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    anas-rz/attention-rs
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="attention-rs" class="md-nav__button md-logo" aria-label="attention-rs" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    attention-rs
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/anas-rz/attention-rs" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    anas-rz/attention-rs
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../getting-started/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting started
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../concepts/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Concepts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Modules
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Modules
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../modules/mha/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Multi-head attention
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../modules/efficient/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Efficient attention
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../modules/sparse/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Content-based sparse attention
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../modules/recurrence/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory and recurrence
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../modules/latent/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Latent and cross-attention
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../modules/vision/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Vision and video
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../modules/alphafold/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AlphaFold2
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../modules/building-blocks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Building blocks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../bridge/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    From PyTorch to Rust
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../checkpoints/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Checkpoints
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Benchmarks
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Benchmarks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#method" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Method
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#summary" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Summary
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Summary">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#why-pytorch-is-faster-here" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Why PyTorch is faster here
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#how-reliable-these-numbers-are" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How reliable these numbers are
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#results" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Results
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../deviations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Differences from PyTorch
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../testing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Testing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../parity-log/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Parity log
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../contributing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Contributing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#method" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Method
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#summary" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Summary
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Summary">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#why-pytorch-is-faster-here" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Why PyTorch is faster here
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#how-reliable-these-numbers-are" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How reliable these numbers are
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#results" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Results
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+    <a href="https://github.com/anas-rz/attention-rs/edit/main/docs/benchmarks.md" title="Edit this page" class="md-content__button md-icon" rel="edit">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M10 20H6V4h7v5h5v3.1l2-2V8l-6-6H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h4zm10.2-7c.1 0 .3.1.4.2l1.3 1.3c.2.2.2.6 0 .8l-1 1-2.1-2.1 1-1c.1-.1.2-.2.4-.2m0 3.9L14.1 23H12v-2.1l6.1-6.1z"/></svg>
+    </a>
+  
+  
+
+
+<h1 id="benchmarks-rust-vs-pytorch">Benchmarks: Rust vs. PyTorch<a class="headerlink" href="#benchmarks-rust-vs-pytorch" title="Permanent link">&para;</a></h1>
+<p>How fast are the Rust ports compared with the PyTorch modules they were ported from, for the same
+layer, weights and input?</p>
+<h2 id="method">Method<a class="headerlink" href="#method" title="Permanent link">&para;</a></h2>
+<p><code>bench/bench.py</code> does the following for each case and sequence length:</p>
+<ol>
+<li>builds the layer in PyTorch with <code>attention_rs_bridge.SelfAttention(config)</code>;</li>
+<li>saves it as a bundle with a random input and PyTorch's output;</li>
+<li>times the PyTorch forward pass;</li>
+<li>runs <code>examples/bench_layer.rs</code> on the same bundle. That binary loads the layer with
+   <code>Bundle::self_attention</code>, <strong>checks that its output matches PyTorch's</strong>, and times the Rust
+   forward pass.</li>
+</ol>
+<p>So the two timings are for the same computation, not just the same architecture.</p>
+<ul>
+<li><strong>Settings.</strong> CPU, f32, batch 1, <code>dim = 512</code>, 8 heads of 64, unless a case says otherwise.
+  Times are the median of at least 5 timed runs (at least one second in total, at most 30 runs),
+  after 2 warm-up runs. Model loading isn't timed.</li>
+<li><strong>Threads.</strong> PyTorch uses <code>torch.set_num_threads(t)</code>. Rust uses <code>RAYON_NUM_THREADS=t</code>, which
+  candle's CPU backend reads.</li>
+<li><strong>PyTorch</strong> runs eagerly under <code>torch.inference_mode()</code>, using the MKL BLAS its CPU wheels ship
+  with, and without <code>torch.compile</code>.</li>
+<li><strong>Rust</strong> is a <code>--release</code> build, using candle's default CPU backend: the pure-Rust <code>gemm</code> crate,
+  not MKL.</li>
+<li>The <strong>whole-model</strong> row times one forward pass of the <a href="../bridge/#example-a-character-level-language-model">example language model</a>
+  over its full 128-character window.</li>
+</ul>
+<p>To run it yourself:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>parity/.venv/bin/python<span class="w"> </span>bench/bench.py<span class="w">                       </span><span class="c1"># every case, n = 256 / 1024 / 4096, 1 and 4 threads</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>parity/.venv/bin/python<span class="w"> </span>bench/bench.py<span class="w"> </span>--quick<span class="w">               </span><span class="c1"># n = 256 / 1024</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>parity/.venv/bin/python<span class="w"> </span>bench/bench.py<span class="w"> </span>--cases<span class="w"> </span>mha<span class="w"> </span>nsa<span class="w"> </span>--lengths<span class="w"> </span><span class="m">2048</span><span class="w"> </span>--threads<span class="w"> </span><span class="m">8</span>
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>parity/.venv/bin/python<span class="w"> </span>bench/bench.py<span class="w"> </span>--char-lm<span class="w"> </span>char_lm.safetensors<span class="w">   </span><span class="c1"># adds the whole-model rows</span>
+</code></pre></div>
+<p>The results are written to <code>bench/results.json</code> and <code>bench/RESULTS.md</code>; the table below is the
+latter.</p>
+<h2 id="summary">Summary<a class="headerlink" href="#summary" title="Permanent link">&para;</a></h2>
+<p>In every row where the outputs were compared, Rust's matched PyTorch's. Reformer's LSH rows aren't
+compared, because PyTorch draws new random rotations on every call. <strong>On this CPU, PyTorch is
+faster for nearly every layer.</strong> Rust is closest for exact attention and small models.</p>
+<table>
+<thead>
+<tr>
+<th>Kind of layer</th>
+<th>Rust speed vs. PyTorch (1 thread)</th>
+<th>(4 threads)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Exact attention (<code>mha</code>, <code>mha_causal_gqa</code>, <code>memory_efficient</code>)</td>
+<td>0.7–1.3×</td>
+<td>0.4–1.0×</td>
+</tr>
+<tr>
+<td>Whole example model (3 blocks, <code>dim = 128</code>, 128 tokens)</td>
+<td>0.9×</td>
+<td>0.8×</td>
+</tr>
+<tr>
+<td>Efficient attention (linear, Performer, Linformer, Nyström, local, FLASH, H-Transformer)</td>
+<td>0.4–0.8×</td>
+<td>0.25–0.65×</td>
+</tr>
+<tr>
+<td>Content-routed (Reformer, NSA)</td>
+<td>0.4–0.65×</td>
+<td>0.2–0.3×</td>
+</tr>
+<tr>
+<td>Causal linear attention</td>
+<td>0.2–0.4×</td>
+<td>0.1–0.25×</td>
+</tr>
+</tbody>
+</table>
+<h3 id="why-pytorch-is-faster-here">Why PyTorch is faster here<a class="headerlink" href="#why-pytorch-is-faster-here" title="Permanent link">&para;</a></h3>
+<p>These explanations are inferred from the measurements, not from a profiler.</p>
+<ul>
+<li><strong>Matrix multiply backend.</strong> PyTorch's CPU wheels use MKL. candle's default CPU backend uses the
+  pure-Rust <code>gemm</code> crate. On one thread, exact attention, which is dominated by large matrix
+  multiplies, is roughly even. On four threads, PyTorch pulls ahead, so MKL scales better across
+  cores here. candle has an <code>mkl</code> feature, which hasn't been tried with this crate yet.</li>
+<li><strong>Per-operation overhead.</strong> The efficient-attention layers do many small reshapes, gathers,
+  concatenations and masks rather than a few big matrix multiplies. Each candle CPU operation
+  allocates a new tensor, and many need a <code>contiguous()</code> copy. The ports follow the PyTorch
+  code's order of operations so the outputs match, and no layer has been optimised for speed.</li>
+<li><strong>Layers that don't use the threads.</strong> NSA's Rust time barely changes from 1 to 4 threads
+  (about 17 s at both for n = 4096), and Reformer's changes little. Their per-block and per-head
+  loops run one after another, so the extra cores go unused. Causal linear attention has the
+  largest gap, because of how its prefix sums are computed. These three are where optimising the
+  ports would pay off most.</li>
+</ul>
+<p>So Rust's advantage for serving is deployment (a single binary with no Python runtime, and a
+small memory footprint), not raw CPU speed, at least until those hot spots are optimised. GPU
+backends weren't measured.</p>
+<h3 id="how-reliable-these-numbers-are">How reliable these numbers are<a class="headerlink" href="#how-reliable-these-numbers-are" title="Permanent link">&para;</a></h3>
+<p>These numbers came from a laptop with a browser and a desktop session running, which used about
+two of its eight logical CPUs. That load slows both sides, and it affects the 4-thread rows most,
+since they need every physical core.</p>
+<p>An earlier run, on a quieter machine and cut short by a suspend, was 1.3–2× faster on both sides.
+Its Rust/PyTorch ratios agreed with the table below to within about ±0.15 for most 1-thread rows;
+a few 4-thread rows differed by up to 3×. Treat each ratio as a rough figure, and compare kinds
+of layers rather than individual rows. For precise numbers, rerun <code>bench/bench.py</code> on an idle
+machine.</p>
+<h2 id="results">Results<a class="headerlink" href="#results" title="Permanent link">&para;</a></h2>
+<p>Measured 2026-11-30 on Intel(R) Core(TM) i7-7700HQ CPU @ 2.80GHz (8 logical CPUs), torch 2.14.0+cpu, rustc 1.99.0 (b940084d7 2026-09-28). CPU, f32, batch 1, <code>dim = 512</code>, 8 heads × 64 (FLASH: one head). Times are medians of a forward pass. A <strong>speed-up</strong> above 1 means Rust is faster.</p>
+<table>
+<thead>
+<tr>
+<th>Case</th>
+<th>Module</th>
+<th style="text-align: right;">n</th>
+<th style="text-align: right;">Threads</th>
+<th style="text-align: right;">PyTorch (ms)</th>
+<th style="text-align: right;">Rust (ms)</th>
+<th style="text-align: right;">Speed-up</th>
+<th>Same output</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>mha</code></td>
+<td><code>mha</code></td>
+<td style="text-align: right;">256</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">20.22</td>
+<td style="text-align: right;">18.50</td>
+<td style="text-align: right;">1.09×</td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>mha</code></td>
+<td><code>mha</code></td>
+<td style="text-align: right;">256</td>
+<td style="text-align: right;">4</td>
+<td style="text-align: right;">10.38</td>
+<td style="text-align: right;">10.52</td>
+<td style="text-align: right;">0.99×</td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>mha</code></td>
+<td><code>mha</code></td>
+<td style="text-align: right;">1024</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">175.62</td>
+<td style="text-align: right;">226.02</td>
+<td style="text-align: right;">0.78×</td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>mha</code></td>
+<td><code>mha</code></td>
+<td style="text-align: right;">1024</td>
+<td style="text-align: right;">4</td>
+<td style="text-align: right;">139.00</td>
+<td style="text-align: right;">151.16</td>
+<td style="text-align: right;">0.92×</td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>mha</code></td>
+<td><code>mha</code></td>
+<td style="text-align: right;">4096</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">2480.12</td>
+<td style="text-align: right;">2727.34</td>
+<td style="text-align: right;">0.91×</td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>mha</code></td>
+<td><code>mha</code></td>
+<td style="text-align: right;">4096</td>
+<td style="text-align: right;">4</td>
+<td style="text-align: right;">981.98</td>
+<td style="text-align: right;">1299.66</td>
+<td style="text-align: right;">0.76×</td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>mha_causal_gqa</code></td>
+<td><code>mha</code></td>
+<td style="text-align: right;">256</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">11.57</td>
+<td style="text-align: right;">13.79</td>
+<td style="text-align: right;">0.84×</td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>mha_causal_gqa</code></td>
+<td><code>mha</code></td>
+<td style="text-align: right;">256</td>
+<td style="text-align: right;">4</td>
+<td style="text-align: right;">7.91</td>
+<td style="text-align: right;">8.65</td>
+<td style="text-align: right;">0.91×</td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>mha_causal_gqa</code></td>
+<td><code>mha</code></td>
+<td style="text-align: right;">1024</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">187.87</td>
+<td style="text-align: right;">215.05</td>
+<td style="text-align: right;">0.87×</td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>mha_causal_gqa</code></td>
+<td><code>mha</code></td>
+<td style="text-align: right;">1024</td>
+<td style="text-align: right;">4</td>
+<td style="text-align: right;">93.62</td>
+<td style="text-align: right;">124.42</td>
+<td style="text-align: right;">0.75×</td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>mha_causal_gqa</code></td>
+<td><code>mha</code></td>
+<td style="text-align: right;">4096</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">2826.31</td>
+<td style="text-align: right;">3234.89</td>
+<td style="text-align: right;">0.87×</td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>mha_causal_gqa</code></td>
+<td><code>mha</code></td>
+<td style="text-align: right;">4096</td>
+<td style="text-align: right;">4</td>
+<td style="text-align: right;">1232.06</td>
+<td style="text-align: right;">1679.64</td>
+<td style="text-align: right;">0.73×</td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>memory_efficient</code></td>
+<td><code>memory_efficient</code></td>
+<td style="text-align: right;">256</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">20.06</td>
+<td style="text-align: right;">15.96</td>
+<td style="text-align: right;">1.26×</td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>memory_efficient</code></td>
+<td><code>memory_efficient</code></td>
+<td style="text-align: right;">256</td>
+<td style="text-align: right;">4</td>
+<td style="text-align: right;">9.64</td>
+<td style="text-align: right;">9.57</td>
+<td style="text-align: right;">1.01×</td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>memory_efficient</code></td>
+<td><code>memory_efficient</code></td>
+<td style="text-align: right;">1024</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">202.70</td>
+<td style="text-align: right;">203.11</td>
+<td style="text-align: right;">1.00×</td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>memory_efficient</code></td>
+<td><code>memory_efficient</code></td>
+<td style="text-align: right;">1024</td>
+<td style="text-align: right;">4</td>
+<td style="text-align: right;">76.31</td>
+<td style="text-align: right;">123.51</td>
+<td style="text-align: right;">0.62×</td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>memory_efficient</code></td>
+<td><code>memory_efficient</code></td>
+<td style="text-align: right;">4096</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">1437.10</td>
+<td style="text-align: right;">2079.01</td>
+<td style="text-align: right;">0.69×</td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>memory_efficient</code></td>
+<td><code>memory_efficient</code></td>
+<td style="text-align: right;">4096</td>
+<td style="text-align: right;">4</td>
+<td style="text-align: right;">772.34</td>
+<td style="text-align: right;">1776.40</td>
+<td style="text-align: right;">0.43×</td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>linear</code></td>
+<td><code>linear</code></td>
+<td style="text-align: right;">256</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">12.22</td>
+<td style="text-align: right;">16.66</td>
+<td style="text-align: right;">0.73×</td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>linear</code></td>
+<td><code>linear</code></td>
+<td style="text-align: right;">256</td>
+<td style="text-align: right;">4</td>
+<td style="text-align: right;">7.49</td>
+<td style="text-align: right;">29.26</td>
+<td style="text-align: right;">0.26×</td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>linear</code></td>
+<td><code>linear</code></td>
+<td style="text-align: right;">1024</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">53.70</td>
+<td style="text-align: right;">103.99</td>
+<td style="text-align: right;">0.52×</td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>linear</code></td>
+<td><code>linear</code></td>
+<td style="text-align: right;">1024</td>
+<td style="text-align: right;">4</td>
+<td style="text-align: right;">23.50</td>
+<td style="text-align: right;">36.43</td>
+<td style="text-align: right;">0.65×</td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>linear</code></td>
+<td><code>linear</code></td>
+<td style="text-align: right;">4096</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">186.69</td>
+<td style="text-align: right;">440.16</td>
+<td style="text-align: right;">0.42×</td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>linear</code></td>
+<td><code>linear</code></td>
+<td style="text-align: right;">4096</td>
+<td style="text-align: right;">4</td>
+<td style="text-align: right;">180.74</td>
+<td style="text-align: right;">525.83</td>
+<td style="text-align: right;">0.34×</td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>linear_causal</code></td>
+<td><code>linear</code></td>
+<td style="text-align: right;">256</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">146.88</td>
+<td style="text-align: right;">800.69</td>
+<td style="text-align: right;">0.18×</td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>linear_causal</code></td>
+<td><code>linear</code></td>
+<td style="text-align: right;">256</td>
+<td style="text-align: right;">4</td>
+<td style="text-align: right;">61.11</td>
+<td style="text-align: right;">667.74</td>
+<td style="text-align: right;">0.09×</td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>linear_causal</code></td>
+<td><code>linear</code></td>
+<td style="text-align: right;">1024</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">1183.93</td>
+<td style="text-align: right;">2854.90</td>
+<td style="text-align: right;">0.41×</td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>linear_causal</code></td>
+<td><code>linear</code></td>
+<td style="text-align: right;">1024</td>
+<td style="text-align: right;">4</td>
+<td style="text-align: right;">507.92</td>
+<td style="text-align: right;">2054.19</td>
+<td style="text-align: right;">0.25×</td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>linear_causal</code></td>
+<td><code>linear</code></td>
+<td style="text-align: right;">4096</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">5456.97</td>
+<td style="text-align: right;">30793.63</td>
+<td style="text-align: right;">0.18×</td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>linear_causal</code></td>
+<td><code>linear</code></td>
+<td style="text-align: right;">4096</td>
+<td style="text-align: right;">4</td>
+<td style="text-align: right;">2237.19</td>
+<td style="text-align: right;">13930.25</td>
+<td style="text-align: right;">0.16×</td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>performer</code></td>
+<td><code>performer</code></td>
+<td style="text-align: right;">256</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">23.05</td>
+<td style="text-align: right;">42.95</td>
+<td style="text-align: right;">0.54×</td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>performer</code></td>
+<td><code>performer</code></td>
+<td style="text-align: right;">256</td>
+<td style="text-align: right;">4</td>
+<td style="text-align: right;">12.40</td>
+<td style="text-align: right;">31.32</td>
+<td style="text-align: right;">0.40×</td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>performer</code></td>
+<td><code>performer</code></td>
+<td style="text-align: right;">1024</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">100.42</td>
+<td style="text-align: right;">161.55</td>
+<td style="text-align: right;">0.62×</td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>performer</code></td>
+<td><code>performer</code></td>
+<td style="text-align: right;">1024</td>
+<td style="text-align: right;">4</td>
+<td style="text-align: right;">51.54</td>
+<td style="text-align: right;">113.24</td>
+<td style="text-align: right;">0.46×</td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>performer</code></td>
+<td><code>performer</code></td>
+<td style="text-align: right;">4096</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">512.27</td>
+<td style="text-align: right;">1018.25</td>
+<td style="text-align: right;">0.50×</td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>performer</code></td>
+<td><code>performer</code></td>
+<td style="text-align: right;">4096</td>
+<td style="text-align: right;">4</td>
+<td style="text-align: right;">338.07</td>
+<td style="text-align: right;">582.55</td>
+<td style="text-align: right;">0.58×</td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>linformer</code></td>
+<td><code>linformer</code></td>
+<td style="text-align: right;">256</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">14.00</td>
+<td style="text-align: right;">19.49</td>
+<td style="text-align: right;">0.72×</td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>linformer</code></td>
+<td><code>linformer</code></td>
+<td style="text-align: right;">256</td>
+<td style="text-align: right;">4</td>
+<td style="text-align: right;">8.08</td>
+<td style="text-align: right;">12.79</td>
+<td style="text-align: right;">0.63×</td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>linformer</code></td>
+<td><code>linformer</code></td>
+<td style="text-align: right;">1024</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">51.61</td>
+<td style="text-align: right;">86.98</td>
+<td style="text-align: right;">0.59×</td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>linformer</code></td>
+<td><code>linformer</code></td>
+<td style="text-align: right;">1024</td>
+<td style="text-align: right;">4</td>
+<td style="text-align: right;">26.51</td>
+<td style="text-align: right;">42.15</td>
+<td style="text-align: right;">0.63×</td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>linformer</code></td>
+<td><code>linformer</code></td>
+<td style="text-align: right;">4096</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">282.45</td>
+<td style="text-align: right;">395.55</td>
+<td style="text-align: right;">0.71×</td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>linformer</code></td>
+<td><code>linformer</code></td>
+<td style="text-align: right;">4096</td>
+<td style="text-align: right;">4</td>
+<td style="text-align: right;">136.18</td>
+<td style="text-align: right;">227.15</td>
+<td style="text-align: right;">0.60×</td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>nystrom</code></td>
+<td><code>nystrom</code></td>
+<td style="text-align: right;">256</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">131.90</td>
+<td style="text-align: right;">231.82</td>
+<td style="text-align: right;">0.57×</td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>nystrom</code></td>
+<td><code>nystrom</code></td>
+<td style="text-align: right;">256</td>
+<td style="text-align: right;">4</td>
+<td style="text-align: right;">77.27</td>
+<td style="text-align: right;">144.82</td>
+<td style="text-align: right;">0.53×</td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>nystrom</code></td>
+<td><code>nystrom</code></td>
+<td style="text-align: right;">1024</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">184.74</td>
+<td style="text-align: right;">335.85</td>
+<td style="text-align: right;">0.55×</td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>nystrom</code></td>
+<td><code>nystrom</code></td>
+<td style="text-align: right;">1024</td>
+<td style="text-align: right;">4</td>
+<td style="text-align: right;">88.35</td>
+<td style="text-align: right;">244.88</td>
+<td style="text-align: right;">0.36×</td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>nystrom</code></td>
+<td><code>nystrom</code></td>
+<td style="text-align: right;">4096</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">541.32</td>
+<td style="text-align: right;">1196.50</td>
+<td style="text-align: right;">0.45×</td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>nystrom</code></td>
+<td><code>nystrom</code></td>
+<td style="text-align: right;">4096</td>
+<td style="text-align: right;">4</td>
+<td style="text-align: right;">278.86</td>
+<td style="text-align: right;">1044.56</td>
+<td style="text-align: right;">0.27×</td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>local_mha</code></td>
+<td><code>local_mha</code></td>
+<td style="text-align: right;">256</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">20.85</td>
+<td style="text-align: right;">40.32</td>
+<td style="text-align: right;">0.52×</td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>local_mha</code></td>
+<td><code>local_mha</code></td>
+<td style="text-align: right;">256</td>
+<td style="text-align: right;">4</td>
+<td style="text-align: right;">17.52</td>
+<td style="text-align: right;">29.29</td>
+<td style="text-align: right;">0.60×</td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>local_mha</code></td>
+<td><code>local_mha</code></td>
+<td style="text-align: right;">1024</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">74.25</td>
+<td style="text-align: right;">131.10</td>
+<td style="text-align: right;">0.57×</td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>local_mha</code></td>
+<td><code>local_mha</code></td>
+<td style="text-align: right;">1024</td>
+<td style="text-align: right;">4</td>
+<td style="text-align: right;">46.29</td>
+<td style="text-align: right;">129.27</td>
+<td style="text-align: right;">0.36×</td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>local_mha</code></td>
+<td><code>local_mha</code></td>
+<td style="text-align: right;">4096</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">395.54</td>
+<td style="text-align: right;">656.92</td>
+<td style="text-align: right;">0.60×</td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>local_mha</code></td>
+<td><code>local_mha</code></td>
+<td style="text-align: right;">4096</td>
+<td style="text-align: right;">4</td>
+<td style="text-align: right;">178.31</td>
+<td style="text-align: right;">399.39</td>
+<td style="text-align: right;">0.45×</td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>flash</code></td>
+<td><code>flash</code></td>
+<td style="text-align: right;">256</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">25.00</td>
+<td style="text-align: right;">36.36</td>
+<td style="text-align: right;">0.69×</td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>flash</code></td>
+<td><code>flash</code></td>
+<td style="text-align: right;">256</td>
+<td style="text-align: right;">4</td>
+<td style="text-align: right;">16.74</td>
+<td style="text-align: right;">33.70</td>
+<td style="text-align: right;">0.50×</td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>flash</code></td>
+<td><code>flash</code></td>
+<td style="text-align: right;">1024</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">106.71</td>
+<td style="text-align: right;">136.67</td>
+<td style="text-align: right;">0.78×</td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>flash</code></td>
+<td><code>flash</code></td>
+<td style="text-align: right;">1024</td>
+<td style="text-align: right;">4</td>
+<td style="text-align: right;">43.68</td>
+<td style="text-align: right;">77.58</td>
+<td style="text-align: right;">0.56×</td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>flash</code></td>
+<td><code>flash</code></td>
+<td style="text-align: right;">4096</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">328.89</td>
+<td style="text-align: right;">625.95</td>
+<td style="text-align: right;">0.53×</td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>flash</code></td>
+<td><code>flash</code></td>
+<td style="text-align: right;">4096</td>
+<td style="text-align: right;">4</td>
+<td style="text-align: right;">155.74</td>
+<td style="text-align: right;">354.70</td>
+<td style="text-align: right;">0.44×</td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>h_transformer</code></td>
+<td><code>h_transformer</code></td>
+<td style="text-align: right;">256</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">13.89</td>
+<td style="text-align: right;">19.51</td>
+<td style="text-align: right;">0.71×</td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>h_transformer</code></td>
+<td><code>h_transformer</code></td>
+<td style="text-align: right;">256</td>
+<td style="text-align: right;">4</td>
+<td style="text-align: right;">7.49</td>
+<td style="text-align: right;">29.14</td>
+<td style="text-align: right;">0.26×</td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>h_transformer</code></td>
+<td><code>h_transformer</code></td>
+<td style="text-align: right;">1024</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">59.81</td>
+<td style="text-align: right;">112.44</td>
+<td style="text-align: right;">0.53×</td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>h_transformer</code></td>
+<td><code>h_transformer</code></td>
+<td style="text-align: right;">1024</td>
+<td style="text-align: right;">4</td>
+<td style="text-align: right;">33.50</td>
+<td style="text-align: right;">71.97</td>
+<td style="text-align: right;">0.47×</td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>h_transformer</code></td>
+<td><code>h_transformer</code></td>
+<td style="text-align: right;">4096</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">256.32</td>
+<td style="text-align: right;">426.52</td>
+<td style="text-align: right;">0.60×</td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>h_transformer</code></td>
+<td><code>h_transformer</code></td>
+<td style="text-align: right;">4096</td>
+<td style="text-align: right;">4</td>
+<td style="text-align: right;">138.60</td>
+<td style="text-align: right;">298.22</td>
+<td style="text-align: right;">0.46×</td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>reformer</code></td>
+<td><code>reformer</code></td>
+<td style="text-align: right;">256</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">33.75</td>
+<td style="text-align: right;">72.75</td>
+<td style="text-align: right;">0.46×</td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>reformer</code></td>
+<td><code>reformer</code></td>
+<td style="text-align: right;">256</td>
+<td style="text-align: right;">4</td>
+<td style="text-align: right;">19.50</td>
+<td style="text-align: right;">62.01</td>
+<td style="text-align: right;">0.31×</td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>reformer</code></td>
+<td><code>reformer</code></td>
+<td style="text-align: right;">1024</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">139.25</td>
+<td style="text-align: right;">340.45</td>
+<td style="text-align: right;">0.41×</td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>reformer</code></td>
+<td><code>reformer</code></td>
+<td style="text-align: right;">1024</td>
+<td style="text-align: right;">4</td>
+<td style="text-align: right;">74.95</td>
+<td style="text-align: right;">256.21</td>
+<td style="text-align: right;">0.29×</td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>reformer</code></td>
+<td><code>reformer</code></td>
+<td style="text-align: right;">4096</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">1015.62</td>
+<td style="text-align: right;">1873.69</td>
+<td style="text-align: right;">0.54×</td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>reformer</code></td>
+<td><code>reformer</code></td>
+<td style="text-align: right;">4096</td>
+<td style="text-align: right;">4</td>
+<td style="text-align: right;">412.42</td>
+<td style="text-align: right;">1588.23</td>
+<td style="text-align: right;">0.26×</td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>nsa</code></td>
+<td><code>nsa</code></td>
+<td style="text-align: right;">256</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">532.98</td>
+<td style="text-align: right;">951.55</td>
+<td style="text-align: right;">0.56×</td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>nsa</code></td>
+<td><code>nsa</code></td>
+<td style="text-align: right;">256</td>
+<td style="text-align: right;">4</td>
+<td style="text-align: right;">231.50</td>
+<td style="text-align: right;">1305.89</td>
+<td style="text-align: right;">0.18×</td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>nsa</code></td>
+<td><code>nsa</code></td>
+<td style="text-align: right;">1024</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">2397.99</td>
+<td style="text-align: right;">3672.18</td>
+<td style="text-align: right;">0.65×</td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>nsa</code></td>
+<td><code>nsa</code></td>
+<td style="text-align: right;">1024</td>
+<td style="text-align: right;">4</td>
+<td style="text-align: right;">738.07</td>
+<td style="text-align: right;">3489.59</td>
+<td style="text-align: right;">0.21×</td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>nsa</code></td>
+<td><code>nsa</code></td>
+<td style="text-align: right;">4096</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">8646.88</td>
+<td style="text-align: right;">16949.38</td>
+<td style="text-align: right;">0.51×</td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>nsa</code></td>
+<td><code>nsa</code></td>
+<td style="text-align: right;">4096</td>
+<td style="text-align: right;">4</td>
+<td style="text-align: right;">3907.87</td>
+<td style="text-align: right;">16465.09</td>
+<td style="text-align: right;">0.24×</td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>char_lm (whole model)</code></td>
+<td><code>mha</code></td>
+<td style="text-align: right;">128</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">10.92</td>
+<td style="text-align: right;">11.64</td>
+<td style="text-align: right;">0.94×</td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>char_lm (whole model)</code></td>
+<td><code>mha</code></td>
+<td style="text-align: right;">128</td>
+<td style="text-align: right;">4</td>
+<td style="text-align: right;">7.59</td>
+<td style="text-align: right;">9.92</td>
+<td style="text-align: right;">0.77×</td>
+<td>—</td>
+</tr>
+</tbody>
+</table>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../checkpoints/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Checkpoints">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Checkpoints
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../deviations/" class="md-footer__link md-footer__link--next" aria-label="Next: Differences from PyTorch">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                Differences from PyTorch
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["content.code.copy", "content.action.edit", "navigation.sections", "navigation.top", "navigation.footer", "search.highlight", "toc.follow"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>

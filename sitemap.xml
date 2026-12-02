@@ -2,74 +2,82 @@
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
     <url>
          <loc>https://anas-rz.github.io/attention-rs/</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-02</lastmod>
     </url>
     <url>
          <loc>https://anas-rz.github.io/attention-rs/api/</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-02</lastmod>
+    </url>
+    <url>
+         <loc>https://anas-rz.github.io/attention-rs/benchmarks/</loc>
+         <lastmod>2026-12-02</lastmod>
+    </url>
+    <url>
+         <loc>https://anas-rz.github.io/attention-rs/bridge/</loc>
+         <lastmod>2026-12-02</lastmod>
     </url>
     <url>
          <loc>https://anas-rz.github.io/attention-rs/checkpoints/</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-02</lastmod>
     </url>
     <url>
          <loc>https://anas-rz.github.io/attention-rs/concepts/</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-02</lastmod>
     </url>
     <url>
          <loc>https://anas-rz.github.io/attention-rs/contributing/</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-02</lastmod>
     </url>
     <url>
          <loc>https://anas-rz.github.io/attention-rs/deviations/</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-02</lastmod>
     </url>
     <url>
          <loc>https://anas-rz.github.io/attention-rs/getting-started/</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-02</lastmod>
     </url>
     <url>
          <loc>https://anas-rz.github.io/attention-rs/parity-log/</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-02</lastmod>
     </url>
     <url>
          <loc>https://anas-rz.github.io/attention-rs/testing/</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-02</lastmod>
     </url>
     <url>
          <loc>https://anas-rz.github.io/attention-rs/api/static.files/SourceSerif4-LICENSE-a2cfd9d5/</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-02</lastmod>
     </url>
     <url>
          <loc>https://anas-rz.github.io/attention-rs/modules/alphafold/</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-02</lastmod>
     </url>
     <url>
          <loc>https://anas-rz.github.io/attention-rs/modules/building-blocks/</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-02</lastmod>
     </url>
     <url>
          <loc>https://anas-rz.github.io/attention-rs/modules/efficient/</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-02</lastmod>
     </url>
     <url>
          <loc>https://anas-rz.github.io/attention-rs/modules/latent/</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-02</lastmod>
     </url>
     <url>
          <loc>https://anas-rz.github.io/attention-rs/modules/mha/</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-02</lastmod>
     </url>
     <url>
          <loc>https://anas-rz.github.io/attention-rs/modules/recurrence/</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-02</lastmod>
     </url>
     <url>
          <loc>https://anas-rz.github.io/attention-rs/modules/sparse/</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-02</lastmod>
     </url>
     <url>
          <loc>https://anas-rz.github.io/attention-rs/modules/vision/</loc>
-         <lastmod>2026-11-30</lastmod>
+         <lastmod>2026-12-02</lastmod>
     </url>
 </urlset>

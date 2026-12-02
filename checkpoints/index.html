@@ -13,10 +13,10 @@
         <link rel="canonical" href="https://anas-rz.github.io/attention-rs/checkpoints/">
       
       
-        <link rel="prev" href="../modules/building-blocks/">
+        <link rel="prev" href="../bridge/">
       
       
-        <link rel="next" href="../deviations/">
+        <link rel="next" href="../benchmarks/">
       
       
         
@@ -621,6 +621,33 @@
       
   
   
+  
+  
+    <li class="md-nav__item">
+      <a href="../bridge/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    From PyTorch to Rust
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
     
   
   
@@ -742,6 +769,33 @@
   
 </nav>
       
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../benchmarks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Benchmarks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
     </li>
   
 
@@ -988,6 +1042,12 @@
 
 
 <h1 id="loading-pytorch-checkpoints">Loading PyTorch checkpoints<a class="headerlink" href="#loading-pytorch-checkpoints" title="Permanent link">&para;</a></h1>
+<div class="admonition tip">
+<p class="admonition-title">Training a new model?</p>
+<p>If you're training the model yourself, <a href="../bridge/">From PyTorch to Rust</a> is simpler. Its bundles
+carry the config with the weights, and <code>build_self_attention</code> rebuilds each layer from them. This
+page is for existing lucidrains checkpoints.</p>
+</div>
 <p>Parameter names and shapes match the <code>state_dict</code> of the lucidrains module each port follows. To
 load a trained PyTorch module, save its <code>state_dict</code> and build the Rust module with the same
 configuration from a <code>VarBuilder</code> over that file.</p>
@@ -1115,7 +1175,7 @@ needs, look up its builder in the generator and its arm of <code>run()</code> in
       <nav class="md-footer__inner md-grid" aria-label="Footer" >
         
           
-          <a href="../modules/building-blocks/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Building blocks">
+          <a href="../bridge/" class="md-footer__link md-footer__link--prev" aria-label="Previous: From PyTorch to Rust">
             <div class="md-footer__button md-icon">
               
               <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
@@ -1125,20 +1185,20 @@ needs, look up its builder in the generator and its arm of <code>run()</code> in
                 Previous
               </span>
               <div class="md-ellipsis">
-                Building blocks
+                From PyTorch to Rust
               </div>
             </div>
           </a>
         
         
           
-          <a href="../deviations/" class="md-footer__link md-footer__link--next" aria-label="Next: Differences from PyTorch">
+          <a href="../benchmarks/" class="md-footer__link md-footer__link--next" aria-label="Next: Benchmarks">
             <div class="md-footer__title">
               <span class="md-footer__direction">
                 Next
               </span>
               <div class="md-ellipsis">
-                Differences from PyTorch
+                Benchmarks
               </div>
             </div>
             <div class="md-footer__button md-icon">
