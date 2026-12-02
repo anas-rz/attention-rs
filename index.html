@@ -51,6 +51,8 @@
       
     
     
+      <link rel="stylesheet" href="assets/attention-viz/viz.css">
+    
     <script>__md_scope=new URL(".",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
     
       
@@ -418,6 +420,33 @@
   
   
   
+    <li class="md-nav__item">
+      <a href="visualizer/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Attention explorer
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
     
     
     
@@ -432,10 +461,10 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
         
           
-          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="">
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="">
             
   
   
@@ -453,8 +482,8 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_4">
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -1047,6 +1076,10 @@ practice the differences are around <code>1e-7</code> relative to the output sca
 <td><a href="concepts/">Concepts</a></td>
 </tr>
 <tr>
+<td>see how each attention type works, interactively</td>
+<td>the <a href="visualizer/">Attention explorer</a></td>
+</tr>
+<tr>
 <td>pick a mechanism</td>
 <td>the <a href="modules/mha/">Modules</a> pages</td>
 </tr>
@@ -1406,6 +1439,10 @@ the whole sequence, so these are not strictly causal (see "Content-based routing
     
     
       <script src="assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+        <script src="assets/attention-viz/core.js"></script>
+      
+        <script src="assets/attention-viz/modules.js"></script>
       
     
   </body>

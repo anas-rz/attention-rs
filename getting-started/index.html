@@ -53,6 +53,8 @@
       
     
     
+      <link rel="stylesheet" href="../assets/attention-viz/viz.css">
+    
     <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
     
       
@@ -442,6 +444,33 @@
   
   
   
+    <li class="md-nav__item">
+      <a href="../visualizer/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Attention explorer
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
     
     
     
@@ -456,10 +485,10 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
         
           
-          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="">
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="">
             
   
   
@@ -477,8 +506,8 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_4">
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -1094,7 +1123,8 @@ same way a PyTorch parent module would name a child called <code>attn</code>.</p
 module that doesn't accept masks returns an error when given one, rather than silently ignoring
 it. See <a href="../concepts/#masks">Concepts</a> for what masking does.</p>
 <h2 id="choosing-a-module">Choosing a module<a class="headerlink" href="#choosing-a-module" title="Permanent link">&para;</a></h2>
-<p>Every module page starts with a summary of when to use each mechanism. In short:</p>
+<p>Every module page starts with a summary of when to use each mechanism, and the
+<a href="../visualizer/">Attention explorer</a> shows each one interactively. In short:</p>
 <ul>
 <li><strong>Exact attention:</strong> <a href="../modules/mha/"><code>Attention</code></a> (MHA/MQA/GQA/MLA with the x-transformers
   options), or <a href="../modules/efficient/#memory-efficient-attention"><code>MemoryEfficientAttention</code></a> when
@@ -1215,6 +1245,10 @@ checked against PyTorch.</p>
     
     
       <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+        <script src="../assets/attention-viz/core.js"></script>
+      
+        <script src="../assets/attention-viz/modules.js"></script>
       
     
   </body>
