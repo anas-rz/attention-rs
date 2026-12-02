@@ -11,7 +11,7 @@
 use candle_core::{D, Result, Tensor};
 use candle_nn::{Init, Linear, Module, VarBuilder, linear, linear_no_bias};
 
-use crate::utils::{MASK_VALUE, masked_fill, mm};
+use crate::utils::{MASK_VALUE, masked_fill, mm, softmax_last_dim_f32};
 
 #[derive(Debug, Clone)]
 pub struct IpaConfig {
@@ -172,7 +172,7 @@ impl InvariantPointAttention {
                 .reshape((bh, n, n))?;
             logits = masked_fill(&logits, &keep.eq(0f64)?, MASK_VALUE)?;
         }
-        let attn = candle_nn::ops::softmax_last_dim(&logits.contiguous()?)?;
+        let attn = softmax_last_dim_f32(&logits)?;
 
         // Aggregate.
         let merge = |t: &Tensor| -> Result<Tensor> {

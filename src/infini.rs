@@ -11,8 +11,9 @@
 use candle_core::{D, Result, Tensor};
 use candle_nn::{Init, Linear, Module, VarBuilder, linear_no_bias};
 
+use crate::cache::CachedAttention;
 use crate::positional::{RotaryEmbedding, RotaryLayout};
-use crate::utils::{merge_heads, mm, scaled_dot_product_attention, split_heads};
+use crate::utils::{l2norm_last_dim, merge_heads, mm, scaled_dot_product_attention, split_heads};
 
 /// Compressive memory: `kv` is `(b, h, dim_head, dim_head)`, `norm` is `(b, h, dim_head)`.
 #[derive(Debug, Clone)]
@@ -98,8 +99,7 @@ impl InfiniAttention {
         x: &Tensor,
         past: Option<&Memories>,
     ) -> Result<(Tensor, Memories)> {
-        let norm = x.sqr()?.sum_keepdim(D::Minus1)?.sqrt()?.maximum(1e-12)?;
-        let x = (x.broadcast_div(&norm)?.broadcast_mul(&self.norm_gamma)? * self.norm_scale)?;
+        let x = (l2norm_last_dim(x)?.broadcast_mul(&self.norm_gamma)? * self.norm_scale)?;
 
         let qkv = self.to_qkv.forward(&x)?.chunk(3, D::Minus1)?;
         let q = split_heads(&qkv[0], self.heads)?;
@@ -184,5 +184,27 @@ impl crate::SelfAttention for InfiniAttention {
             candle_core::bail!("masking is not supported for Infini-attention");
         }
         Ok(self.forward_segment(x, None)?.0)
+    }
+}
+
+impl CachedAttention for InfiniAttention {
+    type Cache = Option<Memories>;
+
+    fn new_cache(&self, _max_seq_len: usize) -> Result<Self::Cache> {
+        Ok(None)
+    }
+
+    fn forward_cached(
+        &self,
+        x: &Tensor,
+        mask: Option<&Tensor>,
+        cache: &mut Self::Cache,
+    ) -> Result<Tensor> {
+        if mask.is_some() {
+            candle_core::bail!("masking is not supported for Infini-attention");
+        }
+        let (out, next) = self.forward_segment(x, cache.as_ref())?;
+        *cache = Some(next);
+        Ok(out)
     }
 }

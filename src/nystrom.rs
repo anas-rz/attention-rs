@@ -4,11 +4,10 @@
 //! pseudo-inverse and an optional depthwise-conv residual on the values.
 
 use candle_core::{D, DType, Result, Tensor};
-use candle_nn::ops::softmax_last_dim;
 use candle_nn::{Conv1d, Conv1dConfig, Linear, Module, VarBuilder, init, linear, linear_no_bias};
 
 use crate::SelfAttention;
-use crate::utils::{MASK_VALUE, masked_fill, merge_heads, mm, split_heads};
+use crate::utils::{MASK_VALUE, masked_fill, merge_heads, mm, softmax_last_dim_f32, split_heads};
 
 /// Iterative Moore–Penrose pseudo-inverse (Razavi et al.) of a batch of square matrices `(..., n, n)`.
 pub fn moore_penrose_iter_pinv(x: &Tensor, iters: usize) -> Result<Tensor> {
@@ -176,9 +175,9 @@ impl SelfAttention for NystromAttention {
             sim3 = masked_fill(&sim3, &pair_cond(ml, mf)?, MASK_VALUE)?;
         }
 
-        let attn1 = softmax_last_dim(&sim1)?;
-        let attn2 = softmax_last_dim(&sim2)?;
-        let attn3 = softmax_last_dim(&sim3)?;
+        let attn1 = softmax_last_dim_f32(&sim1)?;
+        let attn2 = softmax_last_dim_f32(&sim2)?;
+        let attn3 = softmax_last_dim_f32(&sim3)?;
         let attn2_inv = moore_penrose_iter_pinv(&attn2, self.pinv_iterations)?;
 
         let mut out = mm(&mm(&attn1, &attn2_inv)?, &mm(&attn3, &v)?)?;

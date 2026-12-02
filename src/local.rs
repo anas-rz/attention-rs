@@ -3,11 +3,15 @@
 //! `look_forward` following windows. Cost is O(n · window_size).
 
 use candle_core::{D, Device, Result, Tensor};
-use candle_nn::{Linear, Module, VarBuilder, linear_no_bias, ops::softmax_last_dim};
+use candle_nn::{Linear, Module, VarBuilder, linear_no_bias};
 
 use crate::SelfAttention;
+use crate::cache::{CachedAttention, SlidingWindowCache};
 use crate::positional::RotaryEmbedding;
-use crate::utils::{MASK_VALUE, masked_fill, merge_heads, pad_to_multiple, split_heads};
+use crate::utils::{
+    MASK_VALUE, masked_fill, merge_heads, pad_to_multiple, scaled_dot_product_attention,
+    softmax_last_dim_f32, split_heads,
+};
 
 #[derive(Debug, Clone, Copy)]
 pub struct LocalAttentionConfig {
@@ -44,9 +48,18 @@ impl LocalAttentionConfig {
     }
 
     pub fn look_forward(mut self, n: usize) -> Self {
-        assert!(!(self.causal && n > 0), "cannot look forward if causal");
         self.look_forward = n;
         self
+    }
+
+    pub fn validate(&self) -> Result<()> {
+        if self.window_size == 0 {
+            candle_core::bail!("window_size must be > 0");
+        }
+        if self.causal && self.look_forward > 0 {
+            candle_core::bail!("cannot look forward if causal");
+        }
+        Ok(())
     }
 }
 
@@ -109,6 +122,7 @@ pub fn local_attention(
     cfg: &LocalAttentionConfig,
     rotary: Option<&RotaryEmbedding>,
 ) -> Result<Tensor> {
+    cfg.validate()?;
     let (b, h, n, d) = q.dims4()?;
     let w = cfg.window_size;
     let span = cfg.look_backward + cfg.look_forward + 1;
@@ -155,7 +169,7 @@ pub fn local_attention(
         sim = masked_fill(&sim, &m.eq(0u8)?, MASK_VALUE)?;
     }
 
-    let attn = softmax_last_dim(&sim)?;
+    let attn = softmax_last_dim_f32(&sim)?;
     let out = attn
         .reshape((bh * windows, w, w * span))?
         .matmul(&flat(&bv, w * span)?)?
@@ -185,6 +199,7 @@ impl LocalMHA {
         use_rotary: bool,
         vb: VarBuilder,
     ) -> Result<Self> {
+        cfg.validate()?;
         let inner = heads * dim_head;
         Ok(Self {
             heads,
@@ -205,6 +220,82 @@ impl SelfAttention for LocalMHA {
         let k = split_heads(&qkv[1], self.heads)?;
         let v = split_heads(&qkv[2], self.heads)?;
         let out = local_attention(&q, &k, &v, mask, &self.cfg, self.rotary.as_ref())?;
+        self.to_out.forward(&merge_heads(&out)?)
+    }
+}
+
+impl CachedAttention for LocalMHA {
+    type Cache = SlidingWindowCache;
+
+    /// `max_seq_len` overrides the sliding window capacity when `> 0`; `0` uses the layer's
+    /// `window_size * look_backward`.
+    fn new_cache(&self, max_seq_len: usize) -> Result<Self::Cache> {
+        let win = if max_seq_len > 0 {
+            max_seq_len
+        } else {
+            self.cfg.window_size * self.cfg.look_backward.max(1)
+        };
+        SlidingWindowCache::new(win)
+    }
+
+    /// Incremental causal sliding-window decoding.
+    ///
+    /// When `use_rotary` is enabled, rotary positions use global sequence offsets (`cache.total_seen()`)
+    /// as in Mistral/Gemma sliding-window serving (unlike [`local_attention`]'s per-window local
+    /// positions). Without rotary, exact causal single-token decoding matches exact-window local
+    /// attention over the `window_size` past keys.
+    fn forward_cached(
+        &self,
+        x: &Tensor,
+        mask: Option<&Tensor>,
+        cache: &mut Self::Cache,
+    ) -> Result<Tensor> {
+        if !self.cfg.causal {
+            candle_core::bail!("CachedAttention for LocalMHA requires causal = true");
+        }
+        if mask.is_some() {
+            candle_core::bail!("key padding masks are not supported for cached LocalMHA");
+        }
+        let pos = cache.total_seen();
+        let qkv = self.to_qkv.forward(x)?.chunk(3, D::Minus1)?;
+        let mut q = split_heads(&qkv[0], self.heads)?;
+        let mut k = split_heads(&qkv[1], self.heads)?;
+        let v = split_heads(&qkv[2], self.heads)?;
+        if let Some(rot) = &self.rotary {
+            q = rot.rotate(&q, pos)?;
+            k = rot.rotate(&k, pos)?;
+        }
+        let (k, v) = cache.append(&k, &v)?;
+        let (i, j) = (q.dim(2)?, k.dim(2)?);
+        let max_back = cache.window_size();
+        // Enforce exact causal + sliding-window distance when processing a multi-token chunk
+        // longer than 1 token (for single-token decode the cache is already <= window_size).
+        let out = if i == 1 && j <= max_back + cache.sink_tokens() + 1 {
+            scaled_dot_product_attention(&q, &k, &v, None, true, None, None)?
+        } else {
+            let offset = j.saturating_sub(i);
+            let mut blocked = Vec::with_capacity(i * j);
+            let sinks = cache.sink_tokens();
+            for r in 0..i {
+                let q_idx = r + offset;
+                for c in 0..j {
+                    let is_future = c > q_idx;
+                    let is_sink = c < sinks;
+                    let too_far = !is_sink && q_idx.saturating_sub(c) > max_back;
+                    blocked.push(u8::from(is_future || too_far));
+                }
+            }
+            let cond = Tensor::from_vec(blocked, (1, 1, i, j), q.device())?;
+            let d = q.dim(D::Minus1)?;
+            let scale = (d as f64).powf(-0.5);
+            let sim = masked_fill(
+                &(crate::utils::mm(&q, &k.t()?)? * scale)?,
+                &cond,
+                MASK_VALUE,
+            )?;
+            let attn = softmax_last_dim_f32(&sim)?;
+            crate::utils::mm(&attn, &v)?
+        };
         self.to_out.forward(&merge_heads(&out)?)
     }
 }

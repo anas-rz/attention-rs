@@ -163,7 +163,9 @@ impl crate::SelfAttention for HAttention1D {
         // Pyramid of (q, k, v, mask), finest first.
         let mut levels: Vec<Level> = vec![(q, k, v, mask)];
         for _ in 0..num_levels {
-            let (q, k, v, m) = levels.last().unwrap().clone();
+            let Some((q, k, v, m)) = levels.last().cloned() else {
+                candle_core::bail!("h_transformer pyramid unexpectedly empty");
+            };
             let nq = aggregate_pairs(&q, m.as_ref(), true)?;
             let nk = aggregate_pairs(&k, m.as_ref(), true)?;
             let nv = aggregate_pairs(&v, m.as_ref(), false)?;
@@ -213,7 +215,9 @@ impl crate::SelfAttention for HAttention1D {
                 _ => (Some(y), Some(a)),
             };
         }
-        let (y, a) = (y_acc.unwrap(), a_acc.unwrap());
+        let (Some(y), Some(a)) = (y_acc, a_acc) else {
+            candle_core::bail!("h_transformer produced no levels");
+        };
         let out = y.broadcast_div(&(a + self.eps)?.unsqueeze(D::Minus1)?)?;
         let out = merge_heads(&out.reshape((b, h, len, d))?)?.narrow(1, 0, n)?;
         self.to_out.forward(&out)

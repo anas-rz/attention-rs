@@ -6,7 +6,7 @@
 use candle_core::{D, Result, Tensor};
 use candle_nn::{Init, Linear, Module, VarBuilder, linear, linear_no_bias};
 
-use crate::utils::{MASK_VALUE, masked_fill, merge_heads, mm, split_heads};
+use crate::utils::{MASK_VALUE, masked_fill, merge_heads, mm, softmax_last_dim_f32, split_heads};
 
 #[derive(Debug, Clone)]
 pub struct AgentSelfAttention {
@@ -102,8 +102,8 @@ impl AgentSelfAttention {
         if let Some(mask) = mask {
             ak_sim = masked_fill(&ak_sim, &mask.eq(0u8)?.reshape((b, 1, 1, n))?, MASK_VALUE)?;
         }
-        let mut qa_attn = candle_nn::ops::softmax_last_dim(&qa_sim.contiguous()?)?;
-        let mut ak_attn = candle_nn::ops::softmax_last_dim(&ak_sim.contiguous()?)?;
+        let mut qa_attn = softmax_last_dim_f32(&qa_sim)?;
+        let mut ak_attn = softmax_last_dim_f32(&ak_sim)?;
         if let Some((qa_th, ak_th)) = &self.talking_heads {
             qa_attn = Self::mix_heads(qa_th, &qa_attn)?;
             ak_attn = Self::mix_heads(ak_th, &ak_attn)?;

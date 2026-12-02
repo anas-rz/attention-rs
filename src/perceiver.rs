@@ -9,7 +9,9 @@
 use candle_core::{D, Result, Tensor};
 use candle_nn::{LayerNorm, Linear, Module, VarBuilder, layer_norm, linear, linear_no_bias};
 
-use crate::utils::{MASK_VALUE, masked_fill, merge_heads, mm, split_heads};
+use crate::utils::{
+    MASK_VALUE, masked_fill, merge_heads, mm, softmax_f32, softmax_last_dim_f32, split_heads,
+};
 
 #[derive(Debug, Clone)]
 pub struct PerceiverAttention {
@@ -39,10 +41,11 @@ impl PerceiverAttention {
         vb: VarBuilder,
     ) -> Result<Self> {
         let ctx_dim = context_dim.unwrap_or(dim);
-        assert!(
-            !queries_contribute_kv || ctx_dim == dim,
-            "queries_contribute_kv requires context_dim == dim"
-        );
+        if queries_contribute_kv && ctx_dim != dim {
+            candle_core::bail!(
+                "queries_contribute_kv requires context_dim ({ctx_dim}) == dim ({dim})"
+            );
+        }
         let inner = heads * dim_head;
         let norm = prenorm
             .then(|| -> Result<_> {
@@ -120,14 +123,14 @@ impl PerceiverAttention {
         }
         let attn = if inverted_attention {
             // Softmax over the queries, then renormalise over keys (L1, eps 1e-8).
-            let mut attn = candle_nn::ops::softmax(&sim, D::Minus2)?;
+            let mut attn = softmax_f32(&sim, D::Minus2)?;
             if let Some(cond) = &cond {
                 attn = masked_fill(&attn, cond, 0.0)?;
             }
             let l1 = attn.abs()?.sum_keepdim(D::Minus1)?.maximum(1e-8)?;
             attn.broadcast_div(&l1)?
         } else {
-            candle_nn::ops::softmax_last_dim(&sim.contiguous()?)?
+            softmax_last_dim_f32(&sim)?
         };
         self.to_out.forward(&merge_heads(&mm(&attn, &v)?)?)
     }

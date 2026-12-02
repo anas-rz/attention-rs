@@ -17,7 +17,9 @@ use candle_core::{D, DType, Result, Tensor};
 use candle_nn::{Init, Linear, Module, VarBuilder, linear, linear_no_bias};
 
 use crate::local::{LocalAttentionConfig, local_attention};
-use crate::utils::{MASK_VALUE, cumsum, masked_fill, merge_heads, mm, split_heads};
+use crate::utils::{
+    MASK_VALUE, cumsum, masked_fill, merge_heads, mm, softmax_last_dim_f32, split_heads,
+};
 
 #[derive(Debug, Clone)]
 pub struct SinkhornConfig {
@@ -78,7 +80,7 @@ fn differentiable_topk(x: &Tensor, k: usize, temperature: f64) -> Result<(Tensor
     let mut x = x.clone();
     let (mut idxs, mut vals) = (Vec::with_capacity(k), Vec::with_capacity(k));
     for i in 0..k {
-        let p = candle_nn::ops::softmax_last_dim(&(&x / temperature)?.contiguous()?)?;
+        let p = softmax_last_dim_f32(&(&x / temperature)?)?;
         let idx = p.argmax_keepdim(D::Minus1)?; // (bh, n, 1)
         vals.push(p.max_keepdim(D::Minus1)?);
         if i + 1 < k {
@@ -166,15 +168,22 @@ pub struct SinkhornSelfAttention {
 impl SinkhornSelfAttention {
     pub fn new(cfg: SinkhornConfig, vb: VarBuilder) -> Result<Self> {
         let kv_bucket_size = cfg.kv_bucket_size.unwrap_or(cfg.bucket_size);
-        assert!(
-            !(cfg.causal && cfg.n_sortcut > 0),
-            "sortcut is non-causal only"
-        );
-        assert!(
-            !(cfg.causal && kv_bucket_size != cfg.bucket_size),
-            "different key/value bucket sizes are non-causal only"
-        );
-        assert!(cfg.n_local_attn_heads <= cfg.heads);
+        if cfg.bucket_size == 0 || kv_bucket_size == 0 {
+            candle_core::bail!("bucket_size and kv_bucket_size must be > 0");
+        }
+        if cfg.causal && cfg.n_sortcut > 0 {
+            candle_core::bail!("sortcut is non-causal only");
+        }
+        if cfg.causal && kv_bucket_size != cfg.bucket_size {
+            candle_core::bail!("different key/value bucket sizes are non-causal only");
+        }
+        if cfg.n_local_attn_heads > cfg.heads {
+            candle_core::bail!(
+                "n_local_attn_heads ({}) must be <= heads ({})",
+                cfg.n_local_attn_heads,
+                cfg.heads
+            );
+        }
         let sink_heads = cfg.heads - cfg.n_local_attn_heads;
         let inner = cfg.heads * cfg.dim_head;
         let svb = vb.pp("sinkhorn_attention");
@@ -219,7 +228,10 @@ impl SinkhornSelfAttention {
 
     /// Simple sort net logits: `x` `(bh, buckets, 2d)` @ the per-head projection.
     fn simple_sort(&self, x: &Tensor, b: usize) -> Result<Tensor> {
-        let w = self.sort_linear.as_ref().unwrap();
+        let w = self
+            .sort_linear
+            .as_ref()
+            .ok_or_else(|| candle_core::Error::msg("simple_sort requires sort_linear weights"))?;
         let (h, din, out) = w.dims3()?;
         let w = w
             .unsqueeze(0)?
@@ -315,7 +327,7 @@ impl SinkhornSelfAttention {
             let keep = mq.unsqueeze(3)?.broadcast_mul(&mk.unsqueeze(2)?)?;
             dots = masked_fill(&dots, &keep.eq(0f64)?, MASK_VALUE)?;
         }
-        let attn = candle_nn::ops::softmax_last_dim(&dots.contiguous()?)?;
+        let attn = softmax_last_dim_f32(&dots)?;
         mm(&attn, &b_v)?.reshape((b, h, t, d))
     }
 
@@ -375,7 +387,10 @@ impl SinkhornSelfAttention {
         let r = masked_fill(&r, &future, f32::MIN)?;
         let (idx, vals) = differentiable_topk(&r, n_top, self.cfg.temperature)?;
 
-        let (null_k, null_v) = self.null_kv.as_ref().unwrap();
+        let (null_k, null_v) = self
+            .null_kv
+            .as_ref()
+            .ok_or_else(|| candle_core::Error::msg("causal Sinkhorn requires null_kv weights"))?;
         let null = |n: &Tensor| -> Result<Tensor> {
             n.unsqueeze(0)?
                 .unsqueeze(2)?
@@ -428,7 +443,7 @@ impl SinkhornSelfAttention {
             .reshape((bh, buckets, bsz, total))?;
         dots = masked_fill(&dots, &cond, MASK_VALUE)?;
 
-        let attn = candle_nn::ops::softmax_last_dim(&dots.contiguous()?)?;
+        let attn = softmax_last_dim_f32(&dots)?;
         let out = mm(&attn, &b_v)?.reshape((b, h, t, d))?;
         on_heads_from(&out, hh, |x| rotate(x, bsz - 1, false))
     }

@@ -17,7 +17,7 @@
 use candle_core::{D, Result, Tensor};
 use candle_nn::{LayerNorm, Linear, Module, VarBuilder, layer_norm, linear, linear_no_bias};
 
-use crate::utils::{MASK_VALUE, masked_fill, merge_heads, mm, split_heads};
+use crate::utils::{MASK_VALUE, masked_fill, merge_heads, mm, softmax_last_dim_f32, split_heads};
 
 /// lucidrains' gated `Attention` over `(B, n, dim)`.
 #[derive(Debug, Clone)]
@@ -78,7 +78,7 @@ impl GatedAttention {
                 .broadcast_mul(&m.reshape((bsz, 1, 1, n))?)?;
             dots = masked_fill(&dots, &keep.eq(0f64)?, MASK_VALUE)?;
         }
-        let attn = candle_nn::ops::softmax_last_dim(&dots.contiguous()?)?;
+        let attn = softmax_last_dim_f32(&dots)?;
         let out = merge_heads(&mm(&attn, &v)?)?;
         let gates = candle_nn::ops::sigmoid(&self.gating.forward(x)?)?;
         self.to_out.forward(&out.mul(&gates)?)

@@ -3,13 +3,16 @@
 //! combined with a numerically stable online softmax, so the full `(i, j)` matrix is never built.
 //! The result is *exact* (identical to standard attention up to float error).
 
-use candle_core::{D, Result, Tensor};
+use candle_core::{D, DType, Result, Tensor};
 use candle_nn::{Linear, Module, VarBuilder, linear_no_bias};
 
 use crate::SelfAttention;
 use crate::utils::{MASK_VALUE, causal_mask, masked_fill, merge_heads, mm, split_heads};
 
 /// Chunked exact attention. `q`: `(b, h, i, d)`, `k`/`v`: `(b, h, j, d)`, `mask`: `(b, j)` keep-mask.
+///
+/// For `F16` / `BF16` inputs, online-softmax statistics and block accumulations run in `F32` for
+/// numerical stability and the final output is cast back to the input dtype.
 pub fn memory_efficient_attention(
     q: &Tensor,
     k: &Tensor,
@@ -21,6 +24,14 @@ pub fn memory_efficient_attention(
 ) -> Result<Tensor> {
     let (b, _h, i, d) = q.dims4()?;
     let j = k.dim(2)?;
+    if q_bucket_size == 0 || k_bucket_size == 0 {
+        candle_core::bail!("q_bucket_size and k_bucket_size must be > 0");
+    }
+    if i == 0 || j == 0 {
+        candle_core::bail!("query length ({i}) and key length ({j}) must be > 0");
+    }
+    let orig_dtype = q.dtype();
+    let upcast = matches!(orig_dtype, DType::F16 | DType::BF16);
     let scale = 1.0 / (d as f64).sqrt();
     let q = (q * scale)?;
     let offset = j.saturating_sub(i); // right-align queries to keys for causal masking
@@ -48,6 +59,9 @@ pub fn memory_efficient_attention(
             let kc = k.narrow(2, ks, kl)?;
             let vc = v.narrow(2, ks, kl)?;
             let mut sim = mm(&qc, &kc.t()?)?;
+            if upcast {
+                sim = sim.to_dtype(DType::F32)?;
+            }
 
             if let Some(mask) = mask {
                 let m = mask.narrow(1, ks, kl)?.eq(0u8)?.reshape((b, 1, 1, kl))?;
@@ -65,7 +79,8 @@ pub fn memory_efficient_attention(
             };
             let exp_sim = sim.broadcast_sub(&new_max)?.exp()?;
             let block_sum = exp_sim.sum_keepdim(D::Minus1)?;
-            let block_out = mm(&exp_sim, &vc)?;
+            let vc_acc = if upcast { vc.to_dtype(DType::F32)? } else { vc };
+            let block_out = mm(&exp_sim, &vc_acc)?;
 
             (acc, row_sum) = match (acc, row_sum, &row_max) {
                 (Some(a), Some(s), Some(old_max)) => {
@@ -79,9 +94,15 @@ pub fn memory_efficient_attention(
             };
             row_max = Some(new_max);
         }
-        let acc = acc.expect("at least one key bucket");
-        let row_sum = row_sum.expect("at least one key bucket");
-        q_outs.push(acc.broadcast_div(&row_sum)?);
+        let (Some(acc), Some(row_sum)) = (acc, row_sum) else {
+            candle_core::bail!("memory_efficient_attention requires at least one key bucket");
+        };
+        let out_chunk = acc.broadcast_div(&row_sum)?;
+        q_outs.push(if upcast {
+            out_chunk.to_dtype(orig_dtype)?
+        } else {
+            out_chunk
+        });
     }
     Tensor::cat(&q_outs, 2)
 }

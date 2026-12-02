@@ -2,20 +2,49 @@
 name = "attention-rs"
 version = "0.1.0"
 edition = "2024"
+description = "Attention mechanisms in Rust on top of candle, with PyTorch parity and checkpoint loading"
+readme = "README.md"
+repository = "https://github.com/anas-rz/attention-rs"
+homepage = "https://anas-rz.github.io/attention-rs/"
+documentation = "https://anas-rz.github.io/attention-rs/"
+keywords = ["attention", "transformer", "candle", "deep-learning", "llm"]
+categories = ["science", "algorithms"]
 
 [features]
 default = ["bundle"]
 # Load layers trained in PyTorch from bundle files (`attention_rs::bundle`).
 bundle = ["dep:serde_json", "dep:safetensors"]
-# Run on NVIDIA GPUs through candle's CUDA backend (needs the CUDA toolkit; build-time only).
+# Hardware acceleration backends forwarded to candle.
 cuda = ["candle-core/cuda", "candle-nn/cuda"]
+cudnn = ["cuda", "candle-core/cudnn", "candle-nn/cudnn"]
+flash-attn = ["cuda", "dep:candle-flash-attn"]
+metal = ["candle-core/metal", "candle-nn/metal"]
+accelerate = ["candle-core/accelerate", "candle-nn/accelerate"]
+mkl = ["candle-core/mkl", "candle-nn/mkl"]
 
 [dependencies]
 candle-core = "0.11.1"
 candle-nn = "0.11.1"
+candle-flash-attn = { version = "0.11.1", optional = true }
 serde_json = { version = "1.0.154", optional = true }
 safetensors = { version = "0.8", optional = true }
 
 [dev-dependencies]
 safetensors = "0.8"
 serde_json = "1.0.154"
+
+[[example]]
+name = "bench_layer"
+required-features = ["bundle"]
+
+[[example]]
+name = "char_lm"
+required-features = ["bundle"]
+
+[[test]]
+name = "bridge"
+required-features = ["bundle"]
+
+[[test]]
+name = "parity"
+required-features = ["bundle"]

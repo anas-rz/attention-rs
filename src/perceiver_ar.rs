@@ -35,8 +35,10 @@ impl CausalPrefixAttention {
         rotary_dim: Option<usize>,
         vb: VarBuilder,
     ) -> Result<Self> {
-        if let Some(r) = rotary_dim {
-            assert!(r <= dim_head, "rotary_dim must not exceed dim_head");
+        if let Some(r) = rotary_dim
+            && r > dim_head
+        {
+            candle_core::bail!("rotary_dim ({r}) must not exceed dim_head ({dim_head})");
         }
         let inner = heads * dim_head;
         Ok(Self {

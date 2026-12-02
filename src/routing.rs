@@ -15,7 +15,9 @@ use candle_nn::{Init, Linear, Module, VarBuilder, linear, linear_no_bias};
 
 use crate::local::{LocalAttentionConfig, local_attention};
 use crate::positional::{RotaryEmbedding, RotaryLayout};
-use crate::utils::{MASK_VALUE, masked_fill, merge_heads, mm, split_heads};
+use crate::utils::{
+    MASK_VALUE, l2norm_last_dim, masked_fill, merge_heads, mm, softmax_last_dim_f32, split_heads,
+};
 
 /// Logit for a token attending to itself with shared QK (lucidrains' `TOKEN_SELF_ATTN_VALUE`).
 const TOKEN_SELF_ATTN_VALUE: f32 = -5e4;
@@ -73,8 +75,7 @@ impl RoutingConfig {
 }
 
 fn l2norm(t: &Tensor) -> Result<Tensor> {
-    let n = t.sqr()?.sum_keepdim(D::Minus1)?.sqrt()?.maximum(1e-12)?;
-    t.broadcast_div(&n)
+    l2norm_last_dim(t)
 }
 
 /// For every cluster, the indices of the `k` highest-scoring tokens: `dists` `(b, h, l, c)` →
@@ -122,11 +123,20 @@ pub struct RoutingAttention {
 
 impl RoutingAttention {
     pub fn new(cfg: RoutingConfig, vb: VarBuilder) -> Result<Self> {
-        assert!(
-            cfg.max_seq_len.is_multiple_of(cfg.window_size),
-            "max_seq_len must be divisible by window_size"
-        );
-        assert!(cfg.local_attn_heads <= cfg.heads);
+        if cfg.window_size == 0 || !cfg.max_seq_len.is_multiple_of(cfg.window_size) {
+            candle_core::bail!(
+                "max_seq_len ({}) must be divisible by window_size ({}) > 0",
+                cfg.max_seq_len,
+                cfg.window_size
+            );
+        }
+        if cfg.local_attn_heads > cfg.heads {
+            candle_core::bail!(
+                "local_attn_heads ({}) must be <= heads ({})",
+                cfg.local_attn_heads,
+                cfg.heads
+            );
+        }
         let num_clusters = cfg.max_seq_len / cfg.window_size;
         let global_heads = cfg.heads - cfg.local_attn_heads;
         let global_inner = global_heads * cfg.dim_head;
@@ -256,7 +266,7 @@ impl RoutingAttention {
             let same = qi.broadcast_eq(&ki)?;
             dots = masked_fill(&dots, &pad_mem(same)?, TOKEN_SELF_ATTN_VALUE)?;
         }
-        let attn = candle_nn::ops::softmax_last_dim(&dots.contiguous()?)?;
+        let attn = softmax_last_dim_f32(&dots)?;
         let so = mm(&attn, &bv)?.reshape((b, h, nc * wsz, d))?;
 
         // scatter_mean back onto the tokens (eps 1e-5, as in PyTorch).

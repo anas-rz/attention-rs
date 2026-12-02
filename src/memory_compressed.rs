@@ -10,7 +10,7 @@ use candle_core::{D, Result, Tensor};
 use candle_nn::{Conv1d, Conv1dConfig, Init, Linear, Module, VarBuilder, linear, linear_no_bias};
 
 use crate::SelfAttention;
-use crate::utils::{MASK_VALUE, masked_fill, merge_heads, mm, split_heads};
+use crate::utils::{MASK_VALUE, masked_fill, merge_heads, mm, softmax_last_dim_f32, split_heads};
 
 #[derive(Debug, Clone)]
 pub struct MemoryCompressedAttention {
@@ -33,7 +33,12 @@ impl MemoryCompressedAttention {
         compression_factor: usize,
         vb: VarBuilder,
     ) -> Result<Self> {
-        assert!(dim.is_multiple_of(heads), "dim must be divisible by heads");
+        if heads == 0 || !dim.is_multiple_of(heads) {
+            candle_core::bail!("dim ({dim}) must be divisible by heads ({heads}) > 0");
+        }
+        if compression_factor == 0 {
+            candle_core::bail!("compression_factor must be > 0");
+        }
         let cfg = Conv1dConfig {
             stride: compression_factor,
             groups: heads,
@@ -120,7 +125,7 @@ impl SelfAttention for MemoryCompressedAttention {
             dots = masked_fill(&dots, &cond, MASK_VALUE)?;
         }
 
-        let attn = candle_nn::ops::softmax_last_dim(&dots.contiguous()?)?;
+        let attn = softmax_last_dim_f32(&dots)?;
         let out = mm(&attn, &v)?;
         self.to_out.forward(&merge_heads(&out)?)
     }

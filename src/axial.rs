@@ -62,7 +62,12 @@ impl AxialAttention {
         sum_axial_out: bool,
         vb: VarBuilder,
     ) -> Result<Self> {
-        assert!(dim.is_multiple_of(heads), "dim must be divisible by heads");
+        if heads == 0 || !dim.is_multiple_of(heads) {
+            candle_core::bail!("dim ({dim}) must be divisible by heads ({heads}) > 0");
+        }
+        if num_dimensions == 0 {
+            candle_core::bail!("num_dimensions must be > 0");
+        }
         let total = num_dimensions + 2;
         let emb = if dim_index > 0 {
             dim_index as usize
@@ -125,7 +130,9 @@ impl AxialAttention {
                     None => y,
                 });
             }
-            Ok(total.expect("at least one axis"))
+            total.ok_or_else(|| {
+                candle_core::Error::msg("axial attention requires at least one axis")
+            })
         } else {
             let mut out = x.clone();
             for (perm, inv, attn) in &self.axes {

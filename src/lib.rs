@@ -44,12 +44,17 @@
 pub mod agent;
 pub mod alphafold;
 pub mod axial;
+pub mod backend;
 pub mod bidirectional;
 pub mod block_recurrent;
 #[cfg(feature = "bundle")]
 pub mod bundle;
+pub mod cache;
+pub mod diff_attn;
 pub mod fastformer;
 pub mod flash;
+pub mod flex;
+pub mod gated_delta;
 pub mod h_transformer;
 pub mod infini;
 pub mod ipa;
@@ -61,8 +66,10 @@ pub mod long_short;
 pub mod memory_compressed;
 pub mod memory_efficient;
 pub mod mha;
+pub mod mmdit;
 pub mod nsa;
 pub mod nystrom;
+pub mod paged;
 pub mod perceiver;
 pub mod perceiver_ar;
 pub mod performer;
@@ -75,6 +82,7 @@ pub mod sinkhorn;
 pub mod taylor;
 pub mod timesformer;
 pub mod utils;
+pub mod varlen;
 
 pub use candle_core::{Result, Tensor};
 
@@ -92,10 +100,20 @@ pub mod prelude {
         PairwiseAttentionBlock, TriangleMultiplicativeModule,
     };
     pub use crate::axial::AxialAttention;
+    pub use crate::backend::{AttentionBackend, ResolvedBackend, flash_decoding_attention};
     pub use crate::bidirectional::BidirectionalCrossAttention;
     pub use crate::block_recurrent::{BlockRecurrentAttention, BlockRecurrentConfig};
+    pub use crate::cache::{
+        CachedAttention, KvCache, MlaCache, QuantizedKvCache, RecurrentCache, SlidingWindowCache,
+    };
+    pub use crate::diff_attn::{DiffAttentionConfig, DifferentialAttention, diff_lambda_init};
     pub use crate::fastformer::Fastformer;
     pub use crate::flash::{Flash, FlashConfig, FlashNorm, Gau};
+    pub use crate::flex::{
+        AlibiMod, BlockMask, ChainMod, FlexOptions, FnScoreMod, NoopMod, ScoreMod, SoftcapMod,
+        TileKind, flex_attention,
+    };
+    pub use crate::gated_delta::{GatedDeltaCache, GatedDeltaConfig, GatedDeltaNet};
     pub use crate::h_transformer::HAttention1D;
     pub use crate::infini::{InfiniAttention, Memories};
     pub use crate::ipa::{InvariantPointAttention, IpaBlock, IpaConfig, IpaTransformer};
@@ -107,11 +125,14 @@ pub mod prelude {
     pub use crate::memory_compressed::MemoryCompressedAttention;
     pub use crate::memory_efficient::MemoryEfficientAttention;
     pub use crate::mha::{Attention, AttentionConfig};
+    pub use crate::mmdit::{MmDitAttention, MmDitConfig};
     pub use crate::nsa::{NsaConfig, SparseAttention};
     pub use crate::nystrom::NystromAttention;
+    pub use crate::paged::{BlockTable, PagedAttentionOptions, PagedKvPool, paged_attention};
     pub use crate::perceiver::PerceiverAttention;
     pub use crate::perceiver_ar::CausalPrefixAttention;
     pub use crate::performer::PerformerAttention;
+    pub use crate::positional::{RopeScaling, RotaryEmbedding, RotaryEmbedding2D, RotaryLayout};
     pub use crate::reformer::{LshConfig, LshSelfAttention};
     pub use crate::rela::ReLA;
     pub use crate::routing::{RoutingAttention, RoutingConfig};
@@ -119,4 +140,8 @@ pub mod prelude {
     pub use crate::sinkhorn::{SinkhornConfig, SinkhornSelfAttention};
     pub use crate::taylor::{TaylorConfig, TaylorSeriesLinearAttn};
     pub use crate::timesformer::{DividedAxis, DividedSpaceTimeAttention};
+    pub use crate::utils::KvRepeatLayout;
+    pub use crate::varlen::{
+        VarlenOptions, pack_sequences, unpack_sequences, varlen_scaled_dot_product_attention,
+    };
 }

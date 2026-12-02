@@ -13,7 +13,10 @@
 use candle_core::{D, DType, Result, Tensor};
 use candle_nn::{Init, LayerNorm, Linear, Module, VarBuilder, linear, linear_no_bias};
 
-use crate::utils::{MASK_VALUE, causal_mask, masked_fill, merge_heads, mm, split_heads};
+use crate::utils::{
+    MASK_VALUE, causal_mask, l2norm_last_dim, masked_fill, merge_heads, mm, softmax_last_dim_f32,
+    split_heads,
+};
 
 #[derive(Debug, Clone)]
 pub struct BlockRecurrentConfig {
@@ -54,13 +57,12 @@ impl BlockRecurrentConfig {
 /// Bias-free LayerNorm (`gamma`, fixed zero `beta`).
 fn bias_free_layer_norm(dim: usize, vb: VarBuilder) -> Result<LayerNorm> {
     let gamma = vb.get_with_hints(dim, "gamma", Init::Const(1.0))?;
-    let beta = Tensor::zeros(dim, DType::F32, vb.device())?;
+    let beta = Tensor::zeros(dim, gamma.dtype(), vb.device())?;
     Ok(LayerNorm::new(gamma, beta, 1e-5))
 }
 
 fn l2norm(t: &Tensor) -> Result<Tensor> {
-    let n = t.sqr()?.sum_keepdim(D::Minus1)?.sqrt()?.maximum(1e-12)?;
-    t.broadcast_div(&n)
+    l2norm_last_dim(t)
 }
 
 /// lucidrains' `Attention`: optional QK RMSNorm and xPos rotary, then softmax attention. `q`:
@@ -137,7 +139,7 @@ impl InnerAttention {
         if let Some(m) = mask {
             sim = masked_fill(&sim, &m.eq(0u8)?, MASK_VALUE)?;
         }
-        let attn = candle_nn::ops::softmax_last_dim(&sim.contiguous()?)?;
+        let attn = softmax_last_dim_f32(&sim)?;
         mm(&attn, &v)
     }
 }
@@ -355,7 +357,11 @@ impl BlockRecurrentAttention {
                 let states = match states {
                     Some(s) => s,
                     None => {
-                        init = self.initial_states(b)?.unwrap();
+                        init = self.initial_states(b)?.ok_or_else(|| {
+                            candle_core::Error::msg(
+                                "block recurrent state module missing initial_states",
+                            )
+                        })?;
                         &init
                     }
                 };

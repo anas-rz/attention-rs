@@ -9,20 +9,28 @@
 use candle_core::{D, Result, Tensor};
 use candle_nn::{Init, Linear, Module, VarBuilder, linear_no_bias};
 
+use crate::cache::{CachedAttention, RecurrentCache};
+use crate::linear::{DEFAULT_LINEAR_CHUNK_SIZE, chunkwise_causal_linear_attention};
 use crate::positional::{RotaryEmbedding, RotaryLayout};
-use crate::utils::{cumsum, merge_heads, mm, split_heads};
+use crate::utils::{l2norm_last_dim, merge_heads, mm, split_heads};
 
 /// `[1, x, vec(x xᵀ) · 2^-0.5]` along the last dim. With `remove_even_power_dups`, the second-order
 /// part keeps only the diagonal (`x_i² / √2`) and the upper triangle (`x_i x_j`, row-major).
 pub fn second_taylor_expansion(x: &Tensor, remove_even_power_dups: bool) -> Result<Tensor> {
     let dims = x.dims().to_vec();
-    let d = *dims.last().unwrap();
+    let Some(&d) = dims.last() else {
+        candle_core::bail!("second_taylor_expansion requires a non-scalar tensor");
+    };
     let ones =
         Tensor::ones(&dims[..dims.len() - 1], x.dtype(), x.device())?.unsqueeze(D::Minus1)?;
     let outer = (x
         .unsqueeze(D::Minus1)?
         .broadcast_mul(&x.unsqueeze(D::Minus2)?)?
         * 0.5f64.sqrt())?;
+    let mut flat_dims = dims.clone();
+    if let Some(last) = flat_dims.last_mut() {
+        *last = d * d;
+    }
     let second = if remove_even_power_dups {
         let mut idx = Vec::new();
         for i in 0..d {
@@ -33,8 +41,6 @@ pub fn second_taylor_expansion(x: &Tensor, remove_even_power_dups: bool) -> Resu
                 idx.push((i * d + j) as u32);
             }
         }
-        let mut flat_dims = dims.clone();
-        *flat_dims.last_mut().unwrap() = d * d;
         let flat = outer.reshape(flat_dims)?;
         let idx = Tensor::from_vec(idx, d * (d + 1) / 2, x.device())?;
         let picked = flat.index_select(&idx, flat.rank() - 1)?;
@@ -42,10 +48,9 @@ pub fn second_taylor_expansion(x: &Tensor, remove_even_power_dups: bool) -> Resu
         let scale: Vec<f32> = (0..d * (d + 1) / 2)
             .map(|p| if p < d { 1.0 } else { 2f32.sqrt() })
             .collect();
-        picked.broadcast_mul(&Tensor::from_vec(scale, d * (d + 1) / 2, x.device())?)?
+        let scale = Tensor::from_vec(scale, d * (d + 1) / 2, x.device())?.to_dtype(x.dtype())?;
+        picked.broadcast_mul(&scale)?
     } else {
-        let mut flat_dims = dims.clone();
-        *flat_dims.last_mut().unwrap() = d * d;
         outer.reshape(flat_dims)?
     };
     Tensor::cat(&[&ones, x, &second], D::Minus1)
@@ -168,10 +173,7 @@ impl crate::SelfAttention for TaylorSeriesLinearAttn {
             x.clone()
         };
         let normed = match &self.norm {
-            Some((gamma, scale)) => {
-                let norm = x.sqr()?.sum_keepdim(D::Minus1)?.sqrt()?.maximum(1e-12)?;
-                (x.broadcast_div(&norm)?.broadcast_mul(gamma)? * *scale)?
-            }
+            Some((gamma, scale)) => (l2norm_last_dim(&x)?.broadcast_mul(gamma)? * *scale)?,
             None => x.clone(),
         };
         let kv_heads = if self.one_headed_kv { 1 } else { self.heads };
@@ -199,18 +201,7 @@ impl crate::SelfAttention for TaylorSeriesLinearAttn {
             } else {
                 (k, v)
             };
-            let (fd, e) = (k.dim(3)?, v.dim(3)?);
-            let kv = cumsum(&k.unsqueeze(D::Minus1)?.broadcast_mul(&v.unsqueeze(3)?)?, 2)?; // (b,h,n,fd,e)
-            let num = q
-                .contiguous()?
-                .reshape((b * h * n, 1, fd))?
-                .matmul(&kv.reshape((b * h * n, fd, e))?)?
-                .reshape((b, h, n, e))?;
-            let den = q
-                .mul(&cumsum(&k, 2)?)?
-                .sum_keepdim(D::Minus1)?
-                .maximum(eps)?;
-            num.broadcast_div(&den)?
+            chunkwise_causal_linear_attention(&q, &k, &v, DEFAULT_LINEAR_CHUNK_SIZE, eps)?
         } else {
             if let Some(mask) = mask {
                 let keep = mask.to_dtype(k.dtype())?.reshape((b, 1, n, 1))?;
@@ -230,6 +221,66 @@ impl crate::SelfAttention for TaylorSeriesLinearAttn {
         let out = match &self.to_v_gates {
             Some(g) => {
                 let gates = candle_nn::ops::sigmoid(&g.forward(&x)?)?; // (b, n, h)
+                out.broadcast_mul(&gates.transpose(1, 2)?.unsqueeze(D::Minus1)?)?
+            }
+            None => out,
+        };
+        self.to_out.forward(&merge_heads(&out)?)
+    }
+}
+
+impl CachedAttention for TaylorSeriesLinearAttn {
+    type Cache = RecurrentCache;
+
+    fn new_cache(&self, _max_seq_len: usize) -> Result<Self::Cache> {
+        Ok(RecurrentCache::new())
+    }
+
+    fn forward_cached(
+        &self,
+        x: &Tensor,
+        mask: Option<&Tensor>,
+        cache: &mut Self::Cache,
+    ) -> Result<Tensor> {
+        if !self.causal {
+            candle_core::bail!("CachedAttention for TaylorSeriesLinearAttn requires causal = true");
+        }
+        if mask.is_some() {
+            candle_core::bail!("masking is not supported for causal Taylor linear attention");
+        }
+        if self.shift_tokens {
+            candle_core::bail!("CachedAttention is not supported with shift_tokens = true");
+        }
+        let pos = cache.seq_len();
+        let normed = match &self.norm {
+            Some((gamma, scale)) => (l2norm_last_dim(x)?.broadcast_mul(gamma)? * *scale)?,
+            None => x.clone(),
+        };
+        let kv_heads = if self.one_headed_kv { 1 } else { self.heads };
+        let mut q = split_heads(&self.to_q.forward(&normed)?, self.heads)?;
+        let kv = self.to_kv.forward(&normed)?.chunk(2, D::Minus1)?;
+        let mut k = split_heads(&kv[0], kv_heads)?;
+        let v = split_heads(&kv[1], kv_heads)?;
+        if let Some(rot) = &self.rotary {
+            q = rot.rotate(&q, pos)?;
+            k = rot.rotate(&k, pos)?;
+        }
+        let q = second_taylor_expansion(&(q * self.scale)?, self.remove_even_power_dups)?;
+        let k = second_taylor_expansion(&k, self.remove_even_power_dups)?;
+        let h = self.heads;
+        let expand = |t: &Tensor| -> Result<Tensor> {
+            let (b, _, n, d) = t.dims4()?;
+            t.broadcast_as((b, h, n, d))?.contiguous()
+        };
+        let (k, v) = if self.one_headed_kv {
+            (expand(&k)?, expand(&v)?)
+        } else {
+            (k, v)
+        };
+        let out = cache.step(&q, &k, &v, 1e-5, false)?;
+        let out = match &self.to_v_gates {
+            Some(g) => {
+                let gates = candle_nn::ops::sigmoid(&g.forward(x)?)?;
                 out.broadcast_mul(&gates.transpose(1, 2)?.unsqueeze(D::Minus1)?)?
             }
             None => out,

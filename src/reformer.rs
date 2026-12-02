@@ -16,7 +16,9 @@ use candle_core::{D, DType, Device, Result, Tensor};
 use candle_nn::{Init, Linear, Module, VarBuilder, linear, linear_no_bias};
 
 use crate::positional::{RotaryEmbedding, RotaryLayout};
-use crate::utils::{MASK_VALUE, Rng, masked_fill, merge_heads, mm};
+use crate::utils::{
+    MASK_VALUE, Rng, l2norm_last_dim, masked_fill, merge_heads, mm, softmax_last_dim_f32,
+};
 
 /// Logit for attending to oneself (lucidrains' `TOKEN_SELF_ATTN_VALUE`).
 const TOKEN_SELF_ATTN_VALUE: f32 = -5e4;
@@ -71,8 +73,7 @@ impl LshConfig {
 }
 
 fn l2norm(t: &Tensor) -> Result<Tensor> {
-    let n = t.sqr()?.sum_keepdim(D::Minus1)?.sqrt()?.maximum(1e-12)?;
-    t.broadcast_div(&n)
+    l2norm_last_dim(t)
 }
 
 /// `t` `(B, n, ...)` gathered along dim 1 at `idx` `(B, m)`.
@@ -259,7 +260,7 @@ impl LshSelfAttention {
         if self.cfg.causal {
             dot = masked_fill(&dot, &cond(&|i, j| j < t && j > i)?, MASK_VALUE)?;
         }
-        let attn = candle_nn::ops::softmax_last_dim(&dot.contiguous()?)?;
+        let attn = softmax_last_dim_f32(&dot)?;
         mm(&attn, v)
     }
 

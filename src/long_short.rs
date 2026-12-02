@@ -11,7 +11,10 @@ use candle_core::{D, DType, Result, Tensor};
 use candle_nn::{LayerNorm, Linear, Module, VarBuilder, layer_norm, linear, linear_no_bias};
 
 use crate::positional::{RotaryEmbedding, RotaryLayout};
-use crate::utils::{MASK_VALUE, causal_mask, masked_fill, merge_heads, mm, split_heads};
+use crate::utils::{
+    MASK_VALUE, causal_mask, masked_fill, merge_heads, mm, softmax_f32, softmax_last_dim_f32,
+    split_heads,
+};
 
 #[derive(Debug, Clone)]
 pub struct LongShortAttention {
@@ -47,14 +50,17 @@ impl LongShortAttention {
         r: usize,
         vb: VarBuilder,
     ) -> Result<Self> {
-        assert!(
-            !(causal && r >= segment_size),
-            "r should be less than segment size if causal"
-        );
-        assert!(
-            window_size.is_multiple_of(segment_size),
-            "segment_size must divide window_size"
-        );
+        if segment_size == 0 || window_size == 0 {
+            candle_core::bail!("window_size and segment_size must be > 0");
+        }
+        if causal && r >= segment_size {
+            candle_core::bail!("r ({r}) must be less than segment_size ({segment_size}) if causal");
+        }
+        if !window_size.is_multiple_of(segment_size) {
+            candle_core::bail!(
+                "segment_size ({segment_size}) must divide window_size ({window_size})"
+            );
+        }
         let inner = heads * dim_head;
         Ok(Self {
             heads,
@@ -151,7 +157,7 @@ impl crate::SelfAttention for LongShortAttention {
                 let cond = m.reshape((bh, segs, s, 1))?.eq(0u8)?;
                 p = masked_fill(&p, &cond, MASK_VALUE)?;
             }
-            let p = candle_nn::ops::softmax(&p, D::Minus2)?;
+            let p = softmax_f32(&p, D::Minus2)?;
             let r = p.dim(D::Minus1)?;
             mm(&p.t()?, &g)?.reshape((bh, segs * r, d))?
         } else {
@@ -159,7 +165,7 @@ impl crate::SelfAttention for LongShortAttention {
             if let Some(m) = &mask {
                 p = masked_fill(&p, &m.reshape((bh, len, 1))?.eq(0u8)?, MASK_VALUE)?;
             }
-            let p = candle_nn::ops::softmax(&p, D::Minus2)?;
+            let p = softmax_f32(&p, D::Minus2)?;
             mm(&p.t()?, &kv)?
         };
         let gkv = self.global_norm.forward(&gkv)?;
@@ -203,7 +209,7 @@ impl crate::SelfAttention for LongShortAttention {
 
         let gsim = gsim.reshape((bh, windows, w, num_global))?;
         let sim = Tensor::cat(&[&gsim, &lsim], D::Minus1)?;
-        let attn = candle_nn::ops::softmax_last_dim(&sim.contiguous()?)?;
+        let attn = softmax_last_dim_f32(&sim)?;
         let gv = gkv
             .unsqueeze(1)?
             .broadcast_as((bh, windows, num_global, d))?;

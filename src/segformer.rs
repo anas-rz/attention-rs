@@ -17,7 +17,9 @@ pub struct EfficientSelfAttention {
 
 impl EfficientSelfAttention {
     pub fn new(dim: usize, heads: usize, reduction_ratio: usize, vb: VarBuilder) -> Result<Self> {
-        assert!(dim.is_multiple_of(heads), "dim must be divisible by heads");
+        if heads == 0 || !dim.is_multiple_of(heads) {
+            candle_core::bail!("dim ({dim}) must be divisible by heads ({heads}) > 0");
+        }
         let strided = Conv2dConfig {
             stride: reduction_ratio,
             ..Default::default()

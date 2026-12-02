@@ -18,12 +18,12 @@
 //! A fresh `VarMap` initialises the strategy gate to zero weights and biases (PyTorch starts the biases
 //! at `[-2, -2, 2]` per head, favouring the sliding window); set them when training from scratch.
 
-use candle_core::{D, DType, Result, Tensor};
+use candle_core::{D, Result, Tensor};
 use candle_nn::{Init, Linear, Module, VarBuilder, linear, linear_no_bias};
 
 use crate::local::{LocalAttentionConfig, local_attention};
 use crate::positional::{RotaryEmbedding, RotaryLayout};
-use crate::utils::{masked_fill, merge_heads, mm, split_heads};
+use crate::utils::{masked_fill, merge_heads, mm, softmax_last_dim_f32, split_heads};
 
 #[derive(Debug, Clone)]
 pub struct NsaConfig {
@@ -129,7 +129,7 @@ fn attend_grouped(
     if let Some(m) = mask {
         sim = masked_fill(&sim, &m.eq(0u8)?, -f32::MAX / 10.0)?;
     }
-    let attn = candle_nn::ops::softmax_last_dim(&sim.contiguous()?)?;
+    let attn = softmax_last_dim_f32(&sim)?;
     Ok((mm(&attn, &v)?, sim))
 }
 
@@ -154,20 +154,42 @@ pub struct SparseAttention {
 impl SparseAttention {
     pub fn new(cfg: NsaConfig, vb: VarBuilder) -> Result<Self> {
         let kv_heads = cfg.kv_heads.unwrap_or(cfg.heads);
-        assert!(
-            cfg.heads.is_multiple_of(kv_heads),
-            "heads must be divisible by kv_heads"
-        );
-        assert!(
-            cfg.compress_block_size >= cfg.compress_block_sliding_stride
-                && cfg.compress_block_sliding_stride > 0
-        );
-        assert!(
-            cfg.selection_block_size
-                .is_multiple_of(cfg.compress_block_sliding_stride),
-            "selection_block_size must be divisible by compress_block_sliding_stride"
-        );
-        assert!(cfg.num_compressed_mem_kv > 0);
+        if cfg.heads == 0 || kv_heads == 0 || cfg.dim_head == 0 {
+            candle_core::bail!(
+                "heads ({}), kv_heads ({kv_heads}), and dim_head ({}) must be > 0",
+                cfg.heads,
+                cfg.dim_head
+            );
+        }
+        if !cfg.heads.is_multiple_of(kv_heads) {
+            candle_core::bail!(
+                "heads ({}) must be divisible by kv_heads ({kv_heads})",
+                cfg.heads
+            );
+        }
+        if cfg.compress_block_sliding_stride == 0
+            || cfg.compress_block_size < cfg.compress_block_sliding_stride
+        {
+            candle_core::bail!(
+                "compress_block_size ({}) must be >= compress_block_sliding_stride ({}) > 0",
+                cfg.compress_block_size,
+                cfg.compress_block_sliding_stride
+            );
+        }
+        if cfg.selection_block_size == 0
+            || !cfg
+                .selection_block_size
+                .is_multiple_of(cfg.compress_block_sliding_stride)
+        {
+            candle_core::bail!(
+                "selection_block_size ({}) must be a positive multiple of compress_block_sliding_stride ({})",
+                cfg.selection_block_size,
+                cfg.compress_block_sliding_stride
+            );
+        }
+        if cfg.num_compressed_mem_kv == 0 {
+            candle_core::bail!("num_compressed_mem_kv must be > 0");
+        }
         let (dh, h) = (cfg.dim_head, cfg.heads);
         let compress_dim = cfg.compress_block_size * dh;
         let hidden = (cfg.compress_mlp_expand_factor * compress_dim as f64) as usize;
@@ -341,10 +363,9 @@ impl crate::SelfAttention for SparseAttention {
                     importance = masked_fill(&importance, &diag, -f32::MAX)?;
                 }
             }
-            let dummy = Tensor::full(-1e3f32, (b, sel_heads, n, 1), device)?;
-            let scores = candle_nn::ops::softmax_last_dim(
-                &Tensor::cat(&[&dummy, &importance], 3)?.contiguous()?,
-            )?;
+            let dummy = Tensor::full(-1e3f32, (b, sel_heads, n, 1), device)?
+                .to_dtype(importance.dtype())?;
+            let scores = softmax_last_dim_f32(&Tensor::cat(&[&dummy, &importance], 3)?)?;
             importance = scores.narrow(3, 1, importance.dim(3)?)?;
         }
         num_selected = num_selected.min(importance.dim(3)?);
@@ -382,7 +403,7 @@ impl crate::SelfAttention for SparseAttention {
                     .broadcast_as((b, sel_heads, i_len, 1))?;
                 indices = Tensor::cat(&[&indices, &own.contiguous()?], 3)?;
                 // The own block's gate is 1.
-                let ones = Tensor::ones((b, sel_heads, i_len, 1), DType::F32, device)?;
+                let ones = Tensor::ones((b, sel_heads, i_len, 1), x.dtype(), device)?;
                 gates = gates.map(|g| Tensor::cat(&[&g, &ones], 3)).transpose()?;
                 sel_blocks += 1;
                 let sel_keep = keep
@@ -437,7 +458,7 @@ impl crate::SelfAttention for SparseAttention {
             let mut fsim = (mm(&fqg, &gk.t()?)? * self.scale)?; // (b sh I, fg, J)
             let cond = key_keep.reshape((b * sel_heads * i_len, 1, jl))?.eq(0u8)?;
             fsim = masked_fill(&fsim, &cond, -f32::MAX)?;
-            let fattn = candle_nn::ops::softmax_last_dim(&fsim.contiguous()?)?;
+            let fattn = softmax_last_dim_f32(&fsim)?;
             mm(&fattn, &gv)?
                 .reshape((b, sel_heads, i_len, fine_groups, dh))?
                 .permute((0, 1, 3, 2, 4))?

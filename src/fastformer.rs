@@ -4,11 +4,11 @@
 //! values. Linear in sequence length; non-causal.
 
 use candle_core::{D, Result, Tensor};
-use candle_nn::{Linear, Module, VarBuilder, linear, linear_no_bias, ops::softmax_last_dim};
+use candle_nn::{Linear, Module, VarBuilder, linear, linear_no_bias};
 
 use crate::SelfAttention;
 use crate::positional::{RotaryEmbedding, RotaryLayout};
-use crate::utils::{MASK_VALUE, masked_fill, merge_heads, split_heads};
+use crate::utils::{MASK_VALUE, masked_fill, merge_heads, softmax_last_dim_f32, split_heads};
 
 #[derive(Debug, Clone)]
 pub struct Fastformer {
@@ -70,7 +70,7 @@ impl Fastformer {
             let (b, n) = mask.dims2()?;
             logits = masked_fill(&logits, &mask.eq(0u8)?.reshape((b, 1, n))?, MASK_VALUE)?;
         }
-        let attn = softmax_last_dim(&logits.contiguous()?)?;
+        let attn = softmax_last_dim_f32(&logits)?;
         attn.unsqueeze(D::Minus1)?
             .broadcast_mul(values)?
             .sum_keepdim(2)

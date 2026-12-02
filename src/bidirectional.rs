@@ -3,9 +3,9 @@
 //! and its softmax over queries updates the context from the sequence, in a single step.
 
 use candle_core::{D, DType, Result, Tensor};
-use candle_nn::{Init, Linear, Module, VarBuilder, linear, linear_no_bias, ops::softmax};
+use candle_nn::{Init, Linear, Module, VarBuilder, linear, linear_no_bias};
 
-use crate::utils::{MASK_VALUE, masked_fill, merge_heads, mm, split_heads};
+use crate::utils::{MASK_VALUE, masked_fill, merge_heads, mm, softmax_f32, split_heads};
 
 /// `nn.RMSNorm(dim)` with PyTorch's default `eps = None` (the dtype's machine epsilon).
 #[derive(Debug, Clone)]
@@ -130,8 +130,8 @@ impl BidirectionalCrossAttention {
                 .broadcast_mul(&cm.reshape((b, 1, 1, j))?)?;
             sim = masked_fill(&sim, &keep.eq(0u8)?, MASK_VALUE)?;
         }
-        let mut attn = softmax(&sim, D::Minus1)?;
-        let mut context_attn = softmax(&sim, D::Minus2)?;
+        let mut attn = softmax_f32(&sim, D::Minus1)?;
+        let mut context_attn = softmax_f32(&sim, D::Minus2)?;
         if let Some((th, cth)) = &self.talking_heads {
             attn = Self::mix_heads(th, &attn)?;
             context_attn = Self::mix_heads(cth, &context_attn)?;

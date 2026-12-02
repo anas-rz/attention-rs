@@ -25,10 +25,13 @@
 //! [`Bundle::self_attention`].
 
 use std::collections::HashMap;
+use std::io::Read;
 use std::path::Path;
+use std::sync::Arc;
 
-use candle_core::{DType, Device, Result, Tensor, bail};
+use candle_core::{DType, Device, Result, Shape, Tensor, bail};
 use candle_nn::VarBuilder;
+use candle_nn::var_builder::SimpleBackend;
 use serde_json::Value;
 
 use crate::SelfAttention;
@@ -145,7 +148,144 @@ impl Bundle {
 
     /// Build the layer when the whole bundle is one layer (its config is the layer config), in f32.
     pub fn self_attention(&self) -> Result<DynSelfAttention> {
-        build_self_attention(&self.config, self.var_builder(DType::F32))
+        self.self_attention_with_dtype(DType::F32)
+    }
+
+    /// Build the layer when the whole bundle is one layer, casting weights to `dtype`.
+    pub fn self_attention_with_dtype(&self, dtype: DType) -> Result<DynSelfAttention> {
+        build_self_attention(&self.config, self.var_builder(dtype))
+    }
+}
+
+/// Shared [`candle_core::safetensors::MmapedSafetensors`] adapter so multiple [`VarBuilder`]s
+/// derived from an [`MmapBundle`] reuse the same memory mapping without remapping the file.
+struct SharedMmap(Arc<candle_core::safetensors::MmapedSafetensors>);
+
+impl SimpleBackend for SharedMmap {
+    fn get(
+        &self,
+        s: Shape,
+        name: &str,
+        h: candle_nn::Init,
+        dtype: DType,
+        dev: &Device,
+    ) -> Result<Tensor> {
+        SimpleBackend::get(self.0.as_ref(), s, name, h, dtype, dev)
+    }
+
+    fn get_unchecked(&self, name: &str, dtype: DType, dev: &Device) -> Result<Tensor> {
+        SimpleBackend::get_unchecked(self.0.as_ref(), name, dtype, dev)
+    }
+
+    fn contains_tensor(&self, name: &str) -> bool {
+        SimpleBackend::contains_tensor(self.0.as_ref(), name)
+    }
+}
+
+/// Read only the safetensors JSON header from `path` (first `8 + header_len` bytes) and parse the
+/// embedded bundle `config` without loading the weight payload into heap memory.
+fn read_bundle_config_from_header(path: &Path) -> Result<Value> {
+    const MAX_HEADER_BYTES: usize = 100 * 1024 * 1024;
+    let mut file = std::fs::File::open(path)
+        .map_err(|e| candle_core::Error::msg(format!("{}: {e}", path.display())))?;
+    let mut len_buf = [0u8; 8];
+    file.read_exact(&mut len_buf)
+        .map_err(|e| candle_core::Error::msg(format!("{}: {e}", path.display())))?;
+    let header_len = u64::from_le_bytes(len_buf) as usize;
+    if header_len == 0 || header_len > MAX_HEADER_BYTES {
+        bail!(
+            "{}: invalid safetensors header length ({header_len})",
+            path.display()
+        );
+    }
+    let mut header_bytes = vec![0u8; header_len];
+    file.read_exact(&mut header_bytes)
+        .map_err(|e| candle_core::Error::msg(format!("{}: {e}", path.display())))?;
+    let header: Value = serde_json::from_slice(&header_bytes).map_err(|e| {
+        candle_core::Error::msg(format!(
+            "{}: invalid safetensors header: {e}",
+            path.display()
+        ))
+    })?;
+    let Some(config_str) = header
+        .get("__metadata__")
+        .and_then(|m| m.get("config"))
+        .and_then(Value::as_str)
+    else {
+        bail!("no `config` in the safetensors metadata (write bundles with save_bundle)");
+    };
+    serde_json::from_str(config_str)
+        .map_err(|e| candle_core::Error::msg(format!("bundle config is not JSON: {e}")))
+}
+
+/// Memory-mapped bundle for zero-copy, lazy tensor loading.
+///
+/// Unlike [`Bundle::load`], [`MmapBundle::open`] reads only the safetensors metadata header and
+/// maps the file into virtual memory, loading individual tensors onto `device` only when requested.
+#[derive(Clone)]
+pub struct MmapBundle {
+    config: Value,
+    mmap: Arc<candle_core::safetensors::MmapedSafetensors>,
+    device: Device,
+}
+
+impl std::fmt::Debug for MmapBundle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MmapBundle")
+            .field("config", &self.config)
+            .field("device", &self.device)
+            .finish_non_exhaustive()
+    }
+}
+
+impl MmapBundle {
+    /// Open a bundle via `mmap`, reading only its header for the config.
+    ///
+    /// # Safety
+    ///
+    /// Inherited from `memmap2::MmapOptions::map`: the underlying file must not be truncated or
+    /// modified concurrently while the [`MmapBundle`] (or any [`VarBuilder`] created from it) is
+    /// alive.
+    pub unsafe fn open(path: impl AsRef<Path>, device: &Device) -> Result<Self> {
+        let path = path.as_ref();
+        let config = read_bundle_config_from_header(path)?;
+        // SAFETY: Caller upholds the mmap file-immutability contract documented above.
+        let mmap = unsafe { candle_core::safetensors::MmapedSafetensors::new(path)? };
+        Ok(Self {
+            config,
+            mmap: Arc::new(mmap),
+            device: device.clone(),
+        })
+    }
+
+    /// The JSON config stored with the weights.
+    pub fn config(&self) -> &Value {
+        &self.config
+    }
+
+    /// Lazily load a single extra (non-weight) tensor onto the bundle's device.
+    pub fn tensor(&self, name: &str) -> Result<Option<Tensor>> {
+        if !self.mmap.contains_tensor(name) {
+            return Ok(None);
+        }
+        self.mmap.load(name, &self.device).map(Some)
+    }
+
+    /// A lazy, memory-mapped `VarBuilder` over the weights (`model.` prefix), converting tensors
+    /// to `dtype` on demand.
+    pub fn var_builder(&self, dtype: DType) -> VarBuilder<'static> {
+        let backend: Box<dyn SimpleBackend> = Box::new(SharedMmap(Arc::clone(&self.mmap)));
+        VarBuilder::from_backend(backend, dtype, self.device.clone()).pp("model")
+    }
+
+    /// Build the layer when the whole bundle is one layer, in f32.
+    pub fn self_attention(&self) -> Result<DynSelfAttention> {
+        self.self_attention_with_dtype(DType::F32)
+    }
+
+    /// Build the layer when the whole bundle is one layer, casting weights to `dtype`.
+    pub fn self_attention_with_dtype(&self, dtype: DType) -> Result<DynSelfAttention> {
+        build_self_attention(&self.config, self.var_builder(dtype))
     }
 }
 

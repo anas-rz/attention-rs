@@ -4,14 +4,87 @@
 //! * activations are `(batch, seq, dim)`; per-head tensors are `(batch, heads, seq, dim_head)`
 //! * key padding masks are `(batch, seq)` `u8` tensors where **1 = keep**, 0 = masked out.
 
-use candle_core::{D, DType, Device, Result, Tensor};
+use std::collections::HashMap;
+use std::sync::{OnceLock, RwLock};
+
+use candle_core::{D, DType, Device, DeviceLocation, Result, Tensor};
 
 /// Large negative value used to mask logits before softmax (like `-torch.finfo(dtype).max`).
 pub const MASK_VALUE: f32 = -1e30;
 
-/// Batched matmul that makes both operands contiguous first (candle requires it for most layouts).
+/// Largest finite negative mask value safe for `dtype` (`-65504.0` for `F16`, [`MASK_VALUE`]
+/// otherwise). Prevents `F16` overflow to `-inf`.
+pub fn mask_value_for(dtype: DType) -> f32 {
+    match dtype {
+        DType::F16 => -65504.0,
+        _ => MASK_VALUE,
+    }
+}
+
+/// Batched matmul that makes operands contiguous only when needed.
 pub fn mm(a: &Tensor, b: &Tensor) -> Result<Tensor> {
-    a.contiguous()?.matmul(&b.contiguous()?)
+    let a_owned;
+    let a = if a.is_contiguous() {
+        a
+    } else {
+        a_owned = a.contiguous()?;
+        &a_owned
+    };
+    let b_owned;
+    let b = if b.is_contiguous() {
+        b
+    } else {
+        b_owned = b.contiguous()?;
+        &b_owned
+    };
+    a.matmul(b)
+}
+
+/// Softmax along the last dimension, accumulating in `F32` when `x` is `F16` or `BF16`.
+///
+/// Uses Candle's fused `softmax_last_dim` kernel during inference (`!x.track_op()`), and
+/// automatically uses the differentiable `softmax(..., D::Minus1)` op when autograd is tracking
+/// `x` (because `candle_nn::ops::softmax_last_dim` uses `apply_op1_no_bwd`).
+pub fn softmax_last_dim_f32(x: &Tensor) -> Result<Tensor> {
+    let dtype = x.dtype();
+    let use_bwd = x.track_op();
+    let run = |t: &Tensor| -> Result<Tensor> {
+        if use_bwd {
+            candle_nn::ops::softmax(t, D::Minus1)
+        } else if t.is_contiguous() {
+            candle_nn::ops::softmax_last_dim(t)
+        } else {
+            candle_nn::ops::softmax_last_dim(&t.contiguous()?)
+        }
+    };
+    if matches!(dtype, DType::F16 | DType::BF16) {
+        run(&x.to_dtype(DType::F32)?)?.to_dtype(dtype)
+    } else {
+        run(x)
+    }
+}
+
+/// Softmax along `dim`, accumulating in `F32` when `x` is `F16` or `BF16`.
+pub fn softmax_f32<Dim: candle_core::shape::Dim>(x: &Tensor, dim: Dim) -> Result<Tensor> {
+    let dtype = x.dtype();
+    if matches!(dtype, DType::F16 | DType::BF16) {
+        candle_nn::ops::softmax(&x.to_dtype(DType::F32)?, dim)?.to_dtype(dtype)
+    } else {
+        candle_nn::ops::softmax(x, dim)
+    }
+}
+
+/// L2-normalise along the last dim (`x / max(‖x‖₂, 1e-12)`), accumulating in `F32` for `F16`/`BF16`.
+pub fn l2norm_last_dim(t: &Tensor) -> Result<Tensor> {
+    let dtype = t.dtype();
+    if matches!(dtype, DType::F16 | DType::BF16) {
+        let tf = t.to_dtype(DType::F32)?;
+        let n = tf.sqr()?.sum_keepdim(D::Minus1)?.sqrt()?.maximum(1e-12)?;
+        tf.broadcast_div(&n)?.to_dtype(dtype)
+    } else {
+        let n = t.sqr()?.sum_keepdim(D::Minus1)?.sqrt()?.maximum(1e-12)?;
+        t.broadcast_div(&n)
+    }
 }
 
 /// `b n (h d) -> b h n d`
@@ -28,33 +101,110 @@ pub fn merge_heads(x: &Tensor) -> Result<Tensor> {
     x.transpose(1, 2)?.contiguous()?.reshape((b, n, h * d))
 }
 
-/// Repeat key/value heads for grouped-query attention: `(b, kv_h, n, d) -> (b, kv_h * n_rep, n, d)`.
-///
-/// Uses lucidrains' `'b kvh n d -> b (r kvh) n d'` ordering, i.e. query head `i` reads kv head
-/// `i % kv_h` (the HF/Llama convention would be `i / n_rep`).
-pub fn repeat_kv(x: &Tensor, n_rep: usize) -> Result<Tensor> {
+/// How key/value heads are repeated when `kv_heads < heads` (GQA / MQA).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum KvRepeatLayout {
+    /// Lucidrains / x-transformers ordering: `(b, kvh, n, d) -> (b, r * kvh, n, d)` so query
+    /// head `i` reads kv head `i % kvh`.
+    #[default]
+    Interleaved,
+    /// HuggingFace / Llama / Mistral / Qwen / Gemma ordering: `(b, kvh, n, d) -> (b, kvh * r, n, d)`
+    /// so query head `i` reads kv head `i / n_rep`.
+    Contiguous,
+}
+
+/// Repeat key/value heads for grouped-query attention using the given [`KvRepeatLayout`].
+pub fn repeat_kv_with_layout(x: &Tensor, n_rep: usize, layout: KvRepeatLayout) -> Result<Tensor> {
     if n_rep == 1 {
         return Ok(x.clone());
     }
-    x.repeat((1, n_rep, 1, 1))
+    match layout {
+        KvRepeatLayout::Interleaved => x.repeat((1, n_rep, 1, 1)),
+        KvRepeatLayout::Contiguous => {
+            let (b, kvh, n, d) = x.dims4()?;
+            x.unsqueeze(2)?
+                .broadcast_as((b, kvh, n_rep, n, d))?
+                .reshape((b, kvh * n_rep, n, d))
+        }
+    }
+}
+
+/// Repeat key/value heads for grouped-query attention: `(b, kv_h, n, d) -> (b, kv_h * n_rep, n, d)`.
+///
+/// Uses lucidrains' `'b kvh n d -> b (r kvh) n d'` ordering, i.e. query head `i` reads kv head
+/// `i % kv_h`. For HuggingFace / Llama contiguous grouping, use [`repeat_kv_with_layout`] with
+/// [`KvRepeatLayout::Contiguous`].
+pub fn repeat_kv(x: &Tensor, n_rep: usize) -> Result<Tensor> {
+    repeat_kv_with_layout(x, n_rep, KvRepeatLayout::Interleaved)
 }
 
 /// Fill `x` with `value` wherever `cond` is non-zero. `cond` is broadcast to `x`'s shape.
+///
+/// For `F16` tensors, `value` is clamped to `[-65504.0, 65504.0]` so large `f32` mask sentinels
+/// never overflow to `±inf`.
 pub fn masked_fill(x: &Tensor, cond: &Tensor, value: f32) -> Result<Tensor> {
+    let value = if x.dtype() == DType::F16 {
+        value.clamp(-65504.0, 65504.0)
+    } else {
+        value
+    };
     let fill = Tensor::new(value, x.device())?
         .to_dtype(x.dtype())?
         .broadcast_as(x.shape())?;
     cond.broadcast_as(x.shape())?.where_cond(&fill, x)
 }
 
+/// Maximum square side cached per device for [`causal_mask`] (`8192 × 8192` u8 = 64 MiB).
+const CAUSAL_MASK_CACHE_MAX: usize = 8192;
+
+fn causal_mask_cache() -> &'static RwLock<HashMap<DeviceLocation, Tensor>> {
+    static CACHE: OnceLock<RwLock<HashMap<DeviceLocation, Tensor>>> = OnceLock::new();
+    CACHE.get_or_init(|| RwLock::new(HashMap::new()))
+}
+
+fn build_square_causal_mask(side: usize, device: &Device) -> Result<Tensor> {
+    let data: Vec<u8> = (0..side)
+        .flat_map(|r| (0..side).map(move |c| u8::from(c > r)))
+        .collect();
+    Tensor::from_vec(data, (side, side), device)
+}
+
 /// `(i, j)` u8 mask that is 1 where query `i` must NOT see key `j` under causal masking.
 /// Handles `j > i` (e.g. cached keys) by right-aligning queries to keys.
+///
+/// Backed by a per-device growable upper-triangular cache so repeated calls avoid host
+/// allocations and host-to-device copies.
 pub fn causal_mask(i: usize, j: usize, device: &Device) -> Result<Tensor> {
     let offset = j.saturating_sub(i);
-    let data: Vec<u8> = (0..i)
-        .flat_map(|r| (0..j).map(move |c| u8::from(c > r + offset)))
-        .collect();
-    Tensor::from_vec(data, (i, j), device)
+    let need = i.max(j);
+    if need == 0 {
+        return Tensor::zeros((i, j), DType::U8, device);
+    }
+    if need > CAUSAL_MASK_CACHE_MAX {
+        let data: Vec<u8> = (0..i)
+            .flat_map(|r| (0..j).map(move |c| u8::from(c > r + offset)))
+            .collect();
+        return Tensor::from_vec(data, (i, j), device);
+    }
+    let loc = device.location();
+    if let Ok(guard) = causal_mask_cache().read()
+        && let Some(cached) = guard.get(&loc)
+        && cached.dim(0)? >= need
+    {
+        return cached.narrow(0, offset, i)?.narrow(1, 0, j);
+    }
+    let cap = need.next_power_of_two().clamp(64, CAUSAL_MASK_CACHE_MAX);
+    let mask = build_square_causal_mask(cap, device)?;
+    if let Ok(mut guard) = causal_mask_cache().write() {
+        let replace = guard
+            .get(&loc)
+            .and_then(|existing| existing.dim(0).ok())
+            .is_none_or(|dim| dim < cap);
+        if replace {
+            guard.insert(loc, mask.clone());
+        }
+    }
+    mask.narrow(0, offset, i)?.narrow(1, 0, j)
 }
 
 /// Turn a `(b, j)` keep-mask into a `(b, 1, 1, j)` "is masked" condition for logits.
@@ -81,7 +231,12 @@ pub fn scaled_dot_product_attention(
     let scale = scale.unwrap_or(1.0 / (d as f64).sqrt());
     let mut sim = (mm(q, &k.t()?)? * scale)?;
     if let Some(bias) = bias {
-        sim = sim.broadcast_add(bias)?;
+        let bias = if bias.dtype() == sim.dtype() {
+            bias.clone()
+        } else {
+            bias.to_dtype(sim.dtype())?
+        };
+        sim = sim.broadcast_add(&bias)?;
     }
     if let Some(mask) = mask {
         sim = masked_fill(&sim, &key_mask_to_cond(mask)?, MASK_VALUE)?;
@@ -90,7 +245,7 @@ pub fn scaled_dot_product_attention(
         let (i, j) = (sim.dim(D::Minus2)?, sim.dim(D::Minus1)?);
         sim = masked_fill(&sim, &causal_mask(i, j, q.device())?, MASK_VALUE)?;
     }
-    let attn = candle_nn::ops::softmax_last_dim(&sim.contiguous()?)?;
+    let attn = softmax_last_dim_f32(&sim)?;
     mm(&attn, v)
 }
 

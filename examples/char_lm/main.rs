@@ -16,16 +16,39 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
 use std::time::Instant;
 
-use attention_rs::bundle::{Bundle, DynSelfAttention, build_self_attention};
+use attention_rs::bundle::{Bundle, DynSelfAttention, attention_config, build_self_attention};
+use attention_rs::cache::{CachedAttention, KvCache};
+use attention_rs::mha::Attention;
 use attention_rs::utils::Rng;
 use candle_core::{DType, Device, Result, Tensor};
 use candle_nn::{Embedding, LayerNorm, Linear, Module, VarBuilder, embedding, layer_norm, linear};
 use serde_json::{Value, json};
 
+enum BlockAttn {
+    Mha(Box<Attention>),
+    Dyn(DynSelfAttention),
+}
+
+impl BlockAttn {
+    fn forward(&self, x: &Tensor) -> Result<Tensor> {
+        match self {
+            Self::Mha(a) => attention_rs::SelfAttention::forward(a.as_ref(), x, None),
+            Self::Dyn(a) => a.forward(x, None),
+        }
+    }
+
+    fn forward_cached(&self, x: &Tensor, cache: &mut KvCache) -> Result<Tensor> {
+        match self {
+            Self::Mha(a) => a.forward_cached(x, None, cache),
+            Self::Dyn(_) => candle_core::bail!("KV cache is only enabled for causal mha blocks"),
+        }
+    }
+}
+
 struct Block {
     residual_attn: bool,
     norm1: LayerNorm,
-    attn: DynSelfAttention,
+    attn: BlockAttn,
     norm2: LayerNorm,
     ff_in: Linear,
     ff_out: Linear,
@@ -33,8 +56,15 @@ struct Block {
 
 impl Block {
     fn forward(&self, x: &Tensor) -> Result<Tensor> {
-        let a = self.attn.forward(&self.norm1.forward(x)?, None)?;
+        let a = self.attn.forward(&self.norm1.forward(x)?)?;
         // FLASH and GAU add their input themselves, as in train.py.
+        let x = if self.residual_attn { (x + a)? } else { a };
+        let h = self.ff_in.forward(&self.norm2.forward(&x)?)?.gelu_erf()?;
+        x + self.ff_out.forward(&h)?
+    }
+
+    fn forward_cached(&self, x: &Tensor, cache: &mut KvCache) -> Result<Tensor> {
+        let a = self.attn.forward_cached(&self.norm1.forward(x)?, cache)?;
         let x = if self.residual_attn { (x + a)? } else { a };
         let h = self.ff_in.forward(&self.norm2.forward(&x)?)?.gelu_erf()?;
         x + self.ff_out.forward(&h)?
@@ -45,6 +75,7 @@ impl Block {
 struct CharLm {
     vocab: Vec<char>,
     max_len: usize,
+    use_kv_cache: bool,
     tok_emb: Embedding,
     pos_emb: Embedding,
     blocks: Vec<Block>,
@@ -66,14 +97,23 @@ impl CharLm {
         let (dim, depth, max_len) = (get("dim")?, get("depth")?, get("max_len")?);
         let attention = &cfg["attention"];
         let module = attention["module"].as_str().unwrap_or_default();
+        let use_kv_cache = module == "mha" && attention["causal"].as_bool().unwrap_or(false);
         let vb: VarBuilder = bundle.var_builder(DType::F32);
         let blocks = (0..depth)
             .map(|i| -> Result<Block> {
                 let b = vb.pp(format!("blocks.{i}"));
+                let attn = if use_kv_cache {
+                    BlockAttn::Mha(Box::new(Attention::new(
+                        attention_config(attention)?,
+                        b.pp("attn"),
+                    )?))
+                } else {
+                    BlockAttn::Dyn(build_self_attention(attention, b.pp("attn"))?)
+                };
                 Ok(Block {
                     residual_attn: !matches!(module, "flash" | "gau"),
                     norm1: layer_norm(dim, 1e-5, b.pp("norm1"))?,
-                    attn: build_self_attention(attention, b.pp("attn"))?,
+                    attn,
                     norm2: layer_norm(dim, 1e-5, b.pp("norm2"))?,
                     ff_in: linear(dim, 4 * dim, b.pp("ff.0"))?,
                     ff_out: linear(4 * dim, dim, b.pp("ff.2"))?,
@@ -88,6 +128,7 @@ impl CharLm {
             head: linear(dim, vocab.len(), vb.pp("head"))?,
             vocab,
             max_len,
+            use_kv_cache,
             device: vb.device().clone(),
         })
     }
@@ -106,6 +147,25 @@ impl CharLm {
         self.head.forward(&self.norm.forward(&x)?)
     }
 
+    /// Incremental forward pass for a chunk of `n` token ids starting at position `pos_offset`.
+    fn forward_cached(
+        &self,
+        ids: &Tensor,
+        pos_offset: usize,
+        caches: &mut [KvCache],
+    ) -> Result<Tensor> {
+        let n = ids.dim(1)?;
+        let pos = Tensor::arange(pos_offset as u32, (pos_offset + n) as u32, &self.device)?;
+        let mut x = self
+            .tok_emb
+            .forward(ids)?
+            .broadcast_add(&self.pos_emb.forward(&pos)?)?;
+        for (block, cache) in self.blocks.iter().zip(caches.iter_mut()) {
+            x = block.forward_cached(&x, cache)?;
+        }
+        self.head.forward(&self.norm.forward(&x)?)
+    }
+
     fn encode(&self, text: &str) -> Vec<u32> {
         // Characters outside the training vocabulary are dropped.
         text.chars()
@@ -113,8 +173,25 @@ impl CharLm {
             .collect()
     }
 
-    /// Sample `tokens` characters after `prompt`. No KV cache: each step reruns the last `max_len`
-    /// characters (as train.py's `generate` does).
+    fn sample_last(&self, logits: &Tensor, temperature: f64, rng: &mut Rng) -> Result<usize> {
+        let logits = logits.squeeze(0)?;
+        let last = logits.get(logits.dim(0)? - 1)?;
+        let probs = candle_nn::ops::softmax_last_dim(&(last / temperature)?)?.to_vec1::<f32>()?;
+        let mut u = rng.uniform() as f32;
+        let mut next = probs.len() - 1;
+        for (i, p) in probs.iter().enumerate() {
+            if u < *p {
+                next = i;
+                break;
+            }
+            u -= p;
+        }
+        Ok(next)
+    }
+
+    /// Sample `tokens` characters after `prompt`. Uses pre-allocated KV caches for causal `mha`
+    /// models (rewinding the window when `pos` reaches `max_len`); falls back to full-window
+    /// evaluation for other attention modules.
     fn generate(&self, prompt: &str, tokens: usize, temperature: f64, seed: u64) -> Result<String> {
         let mut ids = self.encode(prompt);
         if ids.is_empty() {
@@ -122,22 +199,40 @@ impl CharLm {
         }
         let mut rng = Rng::new(seed);
         let mut out = String::new();
+        if self.use_kv_cache {
+            let mut caches: Vec<KvCache> = (0..self.blocks.len())
+                .map(|_| KvCache::new(self.max_len))
+                .collect();
+            let window = &ids[ids.len().saturating_sub(self.max_len)..];
+            let input = Tensor::new(window, &self.device)?.unsqueeze(0)?;
+            let mut logits = self.forward_cached(&input, 0, &mut caches)?;
+            for _ in 0..tokens {
+                let next = self.sample_last(&logits, temperature, &mut rng)?;
+                ids.push(next as u32);
+                out.push(self.vocab[next]);
+                let pos = caches[0].seq_len();
+                if pos < self.max_len {
+                    let tok = Tensor::new(&[next as u32], &self.device)?.unsqueeze(0)?;
+                    logits = self.forward_cached(&tok, pos, &mut caches)?;
+                } else {
+                    // Window full: reset caches (reusing pre-allocated buffers) and re-prefill the
+                    // latest `max_len` tokens so learned positional embeddings stay in range.
+                    for c in &mut caches {
+                        c.reset();
+                    }
+                    let window = &ids[ids.len().saturating_sub(self.max_len)..];
+                    let input = Tensor::new(window, &self.device)?.unsqueeze(0)?;
+                    logits = self.forward_cached(&input, 0, &mut caches)?;
+                }
+            }
+            return Ok(out);
+        }
+
         for _ in 0..tokens {
             let window = &ids[ids.len().saturating_sub(self.max_len)..];
             let input = Tensor::new(window, &self.device)?.unsqueeze(0)?;
-            let logits = self.forward(&input)?.squeeze(0)?;
-            let last = logits.get(logits.dim(0)? - 1)?;
-            let probs =
-                candle_nn::ops::softmax_last_dim(&(last / temperature)?)?.to_vec1::<f32>()?;
-            let mut u = rng.uniform() as f32;
-            let mut next = probs.len() - 1;
-            for (i, p) in probs.iter().enumerate() {
-                if u < *p {
-                    next = i;
-                    break;
-                }
-                u -= p;
-            }
+            let logits = self.forward(&input)?;
+            let next = self.sample_last(&logits, temperature, &mut rng)?;
             ids.push(next as u32);
             out.push(self.vocab[next]);
         }
