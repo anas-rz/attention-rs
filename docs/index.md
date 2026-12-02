@@ -102,6 +102,12 @@ hide:
     <p>3-step drag-and-drop AutoML for Text, Image, Audio, Video &amp; Multimodal models with 1-click Google Colab notebook export.</p>
     <div class="ar-card-link">Design &amp; export in 60 sec →</div>
   </a>
+  <a class="ar-card" href="llm-friendly/">
+    <div class="ar-card-icon">🤖</div>
+    <h3>Local CPU LLM Control</h3>
+    <p>Drive training, fine-tuning, <code>.safetensors</code> saving, and HTTP serving using text only from a tiny 0.5B–3B CPU LLM (Ollama / llama.cpp / CPU Colab).</p>
+    <div class="ar-card-link">Run zero-code on CPU →</div>
+  </a>
   <a class="ar-card" href="visualizer/">
     <div class="ar-card-icon">🔬</div>
     <h3>42-Mechanism Explorer</h3>

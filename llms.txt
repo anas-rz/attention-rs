@@ -1,0 +1,73 @@
+# attention-rs — LLM Manual (llms.txt)
+
+> Pure-Rust attention library & zero-code AutoTransformer framework on `candle` 0.11.
+> 38+ attention architectures · 124/124 PyTorch parity (~1e-7) · 5 serving KV caches · ATDS v1 multimodal datasets · Text-only LLM control shell.
+
+## 1. Control attention-rs using text only (for small local CPU LLMs)
+
+Build once:
+```sh
+cargo build --release --example llm_agent
+```
+
+Run in interactive plain-English mode, one-shot `--exec` mode, or newline-delimited JSON mode (`--json`):
+```sh
+./target/release/examples/llm_agent --exec "create amazon ergo dim=64 blocks=2, train 6 epochs, eval, save work/ergo.safetensors, infer prompt=Hello"
+./target/release/examples/llm_agent --json     # 1 command per stdin line -> 1 compact JSON object per stdout line
+./target/release/examples/llm_agent --tools    # prints OpenAI / Ollama / MCP tool schemas
+```
+
+### Compact 1-Line Command Grammar (recommended for 0.5B–3B local LLMs)
+- `PRESETS` — list all 9 built-in architectures across 5 modalities
+- `CREATE <preset> [dim=64] [blocks=2]` — presets: `amazon-ergo`, `llama3`, `deepseek-mla`, `qwen3-next`, `diff-transformer`, `vit`, `audio-ast`, `video-timesformer`, `mmdit`
+- `DATA synthetic` or `DATA path=<atds_dir>` — load standardized ATDS v1 dataset or generate synthetic demo data
+- `TRAIN [epochs=6] [batch=8] [lr=0.005]` — train active model on CPU/CUDA/Metal
+- `EVAL [split=test|train]` — evaluate loss & accuracy
+- `FINETUNE [freeze=1] [epochs=4] [lr=0.001]` — freeze stem + first N blocks and fine-tune
+- `SAVE [path=work/model.safetensors]` — save self-describing `.safetensors` (spec + weights)
+- `LOAD <path.safetensors>` — reload checkpoint for inference, fine-tuning, or HTTP serving
+- `INFER [prompt="Hello"] [steps=12]` — generate text or predict classes
+- `SERVE [port=8080] [max_requests=0]` — launch live HTTP JSON server (`GET /health`, `GET /info`, `POST /infer`)
+- `STATUS` — inspect active model, dataset, last loss/accuracy, and checkpoint path
+
+### Minimal JSON Tool Calls (also accepted on every line)
+```json
+{"action": "create", "preset": "amazon-ergo", "dim": 64, "blocks": 2}
+{"action": "train", "epochs": 6, "lr": 0.005}
+{"action": "save", "path": "work/ergo.safetensors"}
+{"action": "serve", "port": 8080}
+```
+OpenAI/Ollama nested format `{"name": "train", "arguments": {"epochs": 6}}` is equally supported.
+
+## 2. Small Local CPU LLM Driver (Ollama, llama.cpp, Colab CPU)
+```sh
+# Ollama (CPU laptop: Qwen2.5 0.5B/1.5B, Llama 3.2 1B, Gemma 3 1B):
+python3 python/auto_transformer/local_llm_agent.py --backend ollama --model qwen2.5:1.5b
+
+# Free CPU-only Google Colab (HuggingFace transformers on CPU):
+python3 python/auto_transformer/local_llm_agent.py --backend hf --model Qwen/Qwen2.5-0.5B-Instruct
+
+# llama.cpp / LM Studio OpenAI-compatible server:
+python3 python/auto_transformer/local_llm_agent.py --backend openai --base-url http://127.0.0.1:8080/v1 --model local
+
+# Zero-download offline plain-English mode:
+python3 python/auto_transformer/local_llm_agent.py --backend builtin
+```
+
+## 3. Standardized Multimodal Data Format (ATDS v1)
+Directory containing `manifest.json` + `train.safetensors` (+ optional `val.safetensors`, `test.safetensors`):
+- `text`: `input_ids` `(N, seq) U32`, `targets` `(N, seq) U32`
+- `image`: `pixels` `(N, C, H, W) F32`, `labels` `(N,) U32`
+- `audio`: `spectrograms` `(N, n_mels, frames) F32`, `labels` `(N,) U32`
+- `video`: `frames` `(N, T, C, H, W) F32`, `labels` `(N,) U32`
+- `multimodal`: `stream_a` `(N, Sa, Da) F32` + `stream_b` `(N, Sb, Db) F32`, `labels` `(N,) U32`
+
+Prepare with: `python3 python/auto_transformer/prepare_data.py <text|image|audio|video|multimodal> --out work/data`
+
+## 4. Key Docs & Interactive Labs
+- Docs home: https://anas-rz.github.io/attention-rs/
+- AutoTransformer Studio: https://anas-rz.github.io/attention-rs/studio/
+- 42-Mechanism Explorer: https://anas-rz.github.io/attention-rs/visualizer/
+- 28-Model Attention Atlas: https://anas-rz.github.io/attention-rs/models/
+- LLM-Friendly Guide: https://anas-rz.github.io/attention-rs/llm-friendly/
+- Serving & Kernels: https://anas-rz.github.io/attention-rs/serving/

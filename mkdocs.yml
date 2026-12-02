@@ -88,6 +88,7 @@ nav:
   - Attention explorer: visualizer.md
   - Real-world model atlas: models.md
   - AutoTransformer Studio: studio.md
+  - Text-only / Local LLM: llm-friendly.md
   - Production serving & kernels: serving.md
   - Modules:
       - Multi-head attention: modules/mha.md

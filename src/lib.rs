@@ -65,6 +65,8 @@ pub mod ipa;
 pub mod isab;
 pub mod linear;
 pub mod linformer;
+#[cfg(feature = "bundle")]
+pub mod llm_api;
 pub mod local;
 pub mod long_short;
 pub mod memory_compressed;
@@ -99,13 +101,6 @@ pub trait SelfAttention {
 pub mod prelude {
     pub use crate::SelfAttention;
     pub use crate::agent::AgentSelfAttention;
-    #[cfg(feature = "bundle")]
-    pub use crate::auto::{
-        AttnKind, AutoTransformer, BlockSpec, EvalMetrics, FfnKind, ModelSpec, NormKind, TaskKind,
-        TrainConfig, TrainReport, evaluate_model, load_checkpoint, save_checkpoint, train_model,
-    };
-    #[cfg(feature = "bundle")]
-    pub use crate::dataset::{ATDS_SCHEMA_VERSION, Batch, DataManifest, DatasetSplit, Modality};
     pub use crate::alphafold::{
         AxialAttention as AlphaFoldAxialAttention, EvoformerBlock, MsaAttentionBlock, OuterMean,
         PairwiseAttentionBlock, TriangleMultiplicativeModule,
@@ -138,6 +133,8 @@ pub mod prelude {
     pub use crate::isab::Isab;
     pub use crate::linear::LinearAttention;
     pub use crate::linformer::LinformerAttention;
+    #[cfg(feature = "bundle")]
+    pub use crate::llm_api::{ActionResponse, LlmSession};
     pub use crate::local::{LocalAttentionConfig, LocalMHA};
     pub use crate::long_short::LongShortAttention;
     pub use crate::memory_compressed::MemoryCompressedAttention;

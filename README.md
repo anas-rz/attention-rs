@@ -13,7 +13,7 @@
 [![Tests](https://img.shields.io/badge/tests-170%2B_passing_(incl._autograd)-2ea44f)](https://anas-rz.github.io/attention-rs/testing/)
 [![Rust](https://img.shields.io/badge/Rust-2024_%7C_candle_0.11-dea584)](Cargo.toml)
 
-[**🧩 Launch AutoTransformer Studio**](https://anas-rz.github.io/attention-rs/studio/) · [**🔬 42-Mechanism Explorer**](https://anas-rz.github.io/attention-rs/visualizer/) · [**🗺️ 28-Model Attention Atlas**](https://anas-rz.github.io/attention-rs/models/) · [**⚡ Serving Guide**](https://anas-rz.github.io/attention-rs/serving/)
+[**🧩 AutoTransformer Studio**](https://anas-rz.github.io/attention-rs/studio/) · [**🤖 Local CPU LLM Control (Zero Code)**](https://anas-rz.github.io/attention-rs/llm-friendly/) · [**🔬 42-Mechanism Explorer**](https://anas-rz.github.io/attention-rs/visualizer/) · [**🗺️ 28-Model Atlas**](https://anas-rz.github.io/attention-rs/models/) · [**📄 llms.txt**](llms.txt)
 
 </div>
 
@@ -25,7 +25,7 @@
 |---|---|---|
 | **1. Core Attention Engine (38+ architectures)** | Llama-3/4 GQA & iRoPE, Amazon Ergo 3:1 SWA+NoPE, DeepSeek-V3 MLA & NSA, Qwen3-Next Gated DeltaNet, Diff Attention, MMDiT, FlexAttention, AlphaFold2 Evoformer + 3D IPA, and 25+ lucidrains classics behind one `SelfAttention` trait. | **10–16 weeks** |
 | **2. Production Serving & Kernel Kit** | 5 drop-in caches (`KvCache`, `SlidingWindowCache` + StreamingLLM sinks, zero-decompression `MlaCache`, INT8 `QuantizedKvCache`, `RecurrentCache`), vLLM COW `PagedKvPool`, ragged `varlen`, CUDA FlashAttention-2, Metal SDPA, split-K `FlashDecoding`. | **4–8 weeks** |
-| **3. AutoTransformer Studio + `ATDS v1` Data Standard** | 3-step drag-and-drop visual AutoML for Text, Image, Audio, Video & Multimodal → 1-click Google Colab `.ipynb` → Rust train, test, frozen-layer fine-tune & `.safetensors` deployment. | **2–4 weeks** |
+| **3. AutoTransformer Studio + `ATDS v1` + Local CPU LLM Control** | Drag-and-drop AutoML for Text, Image, Audio, Video & Multimodal **plus** text-only control (`examples/llm_agent.rs`, `llms.txt`, `local_llm_agent.py`) so tiny 0.5B–3B CPU LLMs (Ollama / llama.cpp / CPU Colab) can train, fine-tune, save `.safetensors`, and HTTP-serve models with zero code. | **2–4 weeks** |
 | **Bonus 1 · 42-Mechanism Offline Explorer** | Zero-dependency interactive browser lab (live tokens, temperature `τ`, BertViz arcs, Compare Mode, Quiz Mode). Open [`docs/assets/attention-viz/offline.html`](docs/assets/attention-viz/offline.html) with zero server. | **Included free** |
 | **Bonus 2 · 28-Model Real-World Atlas** | Live `4K–1M` KV cache simulator for Amazon Ergo 1.1T, DeepSeek-V3, Llama 3.1/4, Qwen3-Next, Gemma 3, gpt-oss, FLUX.1 & AlphaFold2 with 1-click Rust recipes ([offline HTML](docs/assets/model-atlas/offline.html)). | **Included free** |
 | **Bonus 3 · Zero-Copy PyTorch → Rust Bridge** | Train any of 23 sequence modules in Python and memory-map load into Rust via `MmapBundle` in 2 lines. | **23/23 verified E2E** |

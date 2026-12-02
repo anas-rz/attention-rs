@@ -45,8 +45,16 @@ required-features = ["bundle"]
 name = "auto_transformer"
 required-features = ["bundle"]
 
+[[example]]
+name = "llm_agent"
+required-features = ["bundle"]
+
 [[test]]
 name = "auto_transformer"
+required-features = ["bundle"]
+
+[[test]]
+name = "llm_agent"
 required-features = ["bundle"]
 
 [[test]]
