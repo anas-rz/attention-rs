@@ -10,10 +10,11 @@
 
     Not sure whether you need **DeepSeek MLA**, **Differential Attention**, **Gated DeltaNet**,
     **FlexAttention**, or **Native Sparse Attention**? Jump straight into the
-    **[Attention explorer](visualizer.md)** across all **42 mechanisms** — or browse the
-    **[Real-world model atlas](models.md)** to see what **Amazon Ergo 1.1T, Llama 3.1 / 4,
-    DeepSeek-V3/R1, Qwen3-Next, Gemma 3, gpt-oss, FLUX.1, and AlphaFold2** actually ship with,
-    simulate their KV cache from `4K` to `1M`, and copy their exact `attention-rs` Rust config.
+    **[Attention explorer](visualizer.md)** across all **42 mechanisms**, browse the
+    **[Real-world model atlas](models.md)** (28 models incl. **Amazon Ergo 1.1T, DeepSeek-V3/R1,
+    Llama 3.1/4, Qwen3-Next, Gemma 3, gpt-oss, FLUX.1, AlphaFold2**), or drag-and-drop your own
+    Text/Image/Audio/Video/Multimodal Transformer in the
+    **[AutoTransformer Studio](studio.md)** and export a 1-click Google Colab notebook!
 
 ## Why teams use `attention-rs`
 
@@ -88,6 +89,7 @@ let decoded = attn.forward_cached(&next_tok, None, &mut cache)?; // in-place KV 
 
 | If you want to… | Read |
 |---|---|
+| drag-and-drop a Text/Image/Audio/Video/Multimodal Transformer & export a 1-click Google Colab `.ipynb` | [AutoTransformer Studio](studio.md) |
 | play with all 42 mechanisms live in your browser | [Attention explorer](visualizer.md) |
 | see which attention Amazon Ergo 1.1T, Llama 3/4, DeepSeek-V3, Qwen3-Next, Gemma 3, gpt-oss, FLUX & AlphaFold2 use + live KV calculator | [Real-world model atlas](models.md) |
 | go from zero to your first cached forward pass in 5 minutes | [Getting started](getting-started.md) |

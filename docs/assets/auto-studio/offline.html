@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>attention-rs — Offline AutoTransformer Studio</title>
+  <link rel="stylesheet" href="./studio.css" />
+  <style>
+    :root {
+      --md-default-fg-color: #181a1f;
+      --md-default-fg-color--light: #5c6370;
+      --md-default-fg-color--lightest: #dcdfe4;
+      --md-default-bg-color: #ffffff;
+      --md-code-bg-color: #f4f5f7;
+      --md-primary-fg-color: #ff5722;
+      --md-code-font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+    [data-md-color-scheme="slate"] {
+      --md-default-fg-color: #e6eaf0;
+      --md-default-fg-color--light: #9aa5b4;
+      --md-default-fg-color--lightest: #2f3542;
+      --md-default-bg-color: #13161c;
+      --md-code-bg-color: #1c2029;
+      --md-primary-fg-color: #ff7043;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif;
+      background: var(--md-default-bg-color);
+      color: var(--md-default-fg-color);
+    }
+    a { color: var(--md-primary-fg-color); text-decoration: none; }
+    .offline-shell { max-width: 1380px; margin: 0 auto; padding: 1.25rem 1.5rem 3rem; }
+    .offline-bar {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+      gap: 0.75rem; padding-bottom: 0.9rem; margin-bottom: 1rem;
+      border-bottom: 1px solid var(--md-default-fg-color--lightest);
+    }
+    .offline-bar h1 { margin: 0; font-size: 1.45rem; }
+    .offline-bar p { margin: 0.2rem 0 0; color: var(--md-default-fg-color--light); font-size: 0.88rem; }
+    .bar-actions { display: flex; gap: 0.5rem; align-items: center; }
+    .theme-btn {
+      font: inherit; font-size: 0.82rem; padding: 0.38rem 0.78rem; border-radius: 0.4rem;
+      border: 1px solid var(--md-default-fg-color--lightest); background: var(--md-code-bg-color);
+      color: var(--md-default-fg-color); cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <main class="offline-shell md-typeset">
+    <header class="offline-bar">
+      <div>
+        <h1>attention-rs — Offline AutoTransformer Studio</h1>
+        <p>Drag-and-drop AutoML for Text, Image, Audio, Video &amp; Multimodal Transformers. Export Colab .ipynb, ATDS v1 data scripts &amp; Rust code.</p>
+      </div>
+      <div class="bar-actions">
+        <a class="theme-btn" href="../attention-viz/offline.html">🔬 Explorer</a>
+        <a class="theme-btn" href="../model-atlas/offline.html">🗺️ Model Atlas</a>
+        <button id="theme-toggle" class="theme-btn" type="button">🌙 Dark mode</button>
+      </div>
+    </header>
+    <div id="auto-studio">
+      <noscript><p>Enable JavaScript to launch the interactive AutoTransformer Studio.</p></noscript>
+    </div>
+  </main>
+  <script>
+    (function () {
+      const btn = document.getElementById("theme-toggle");
+      const root = document.documentElement;
+      const dark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+      if (dark) root.setAttribute("data-md-color-scheme", "slate");
+      const sync = () => {
+        const isDark = root.getAttribute("data-md-color-scheme") === "slate";
+        btn.textContent = isDark ? "☀️ Light mode" : "🌙 Dark mode";
+      };
+      sync();
+      btn.addEventListener("click", () => {
+        const isDark = root.getAttribute("data-md-color-scheme") === "slate";
+        if (isDark) root.removeAttribute("data-md-color-scheme");
+        else root.setAttribute("data-md-color-scheme", "slate");
+        sync();
+      });
+    })();
+  </script>
+  <script src="./studio.js"></script>
+</body>
+</html>

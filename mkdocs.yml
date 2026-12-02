@@ -40,14 +40,16 @@ validation:
   unrecognized_links: warn
   anchors: warn
 
-# The attention explorer (visualizer.md) and model atlas (models.md). Scripts no-op on other pages.
+# The attention explorer (visualizer.md), model atlas (models.md), and auto studio (studio.md).
 extra_css:
   - assets/attention-viz/viz.css
   - assets/model-atlas/atlas.css
+  - assets/auto-studio/studio.css
 extra_javascript:
   - assets/attention-viz/core.js
   - assets/attention-viz/modules.js
   - assets/model-atlas/atlas.js
+  - assets/auto-studio/studio.js
 
 markdown_extensions:
   - admonition
@@ -77,6 +79,7 @@ nav:
   - Concepts: concepts.md
   - Attention explorer: visualizer.md
   - Real-world model atlas: models.md
+  - AutoTransformer Studio: studio.md
   - Production serving & kernels: serving.md
   - Modules:
       - Multi-head attention: modules/mha.md

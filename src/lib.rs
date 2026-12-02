@@ -43,6 +43,8 @@
 
 pub mod agent;
 pub mod alphafold;
+#[cfg(feature = "bundle")]
+pub mod auto;
 pub mod axial;
 pub mod backend;
 pub mod bidirectional;
@@ -50,6 +52,8 @@ pub mod block_recurrent;
 #[cfg(feature = "bundle")]
 pub mod bundle;
 pub mod cache;
+#[cfg(feature = "bundle")]
+pub mod dataset;
 pub mod diff_attn;
 pub mod fastformer;
 pub mod flash;
@@ -95,9 +99,21 @@ pub trait SelfAttention {
 pub mod prelude {
     pub use crate::SelfAttention;
     pub use crate::agent::AgentSelfAttention;
+    #[cfg(feature = "bundle")]
+    pub use crate::auto::{
+        AttnKind, AutoTransformer, BlockSpec, EvalMetrics, FfnKind, ModelSpec, NormKind, TaskKind,
+        TrainConfig, TrainReport, evaluate_model, load_checkpoint, save_checkpoint, train_model,
+    };
+    #[cfg(feature = "bundle")]
+    pub use crate::dataset::{ATDS_SCHEMA_VERSION, Batch, DataManifest, DatasetSplit, Modality};
     pub use crate::alphafold::{
         AxialAttention as AlphaFoldAxialAttention, EvoformerBlock, MsaAttentionBlock, OuterMean,
         PairwiseAttentionBlock, TriangleMultiplicativeModule,
+    };
+    #[cfg(feature = "bundle")]
+    pub use crate::auto::{
+        AttnKind, AutoTransformer, BlockSpec, EvalMetrics, FfnKind, ModelSpec, NormKind, TaskKind,
+        TrainConfig, TrainReport, evaluate_model, load_checkpoint, save_checkpoint, train_model,
     };
     pub use crate::axial::AxialAttention;
     pub use crate::backend::{AttentionBackend, ResolvedBackend, flash_decoding_attention};
@@ -106,6 +122,8 @@ pub mod prelude {
     pub use crate::cache::{
         CachedAttention, KvCache, MlaCache, QuantizedKvCache, RecurrentCache, SlidingWindowCache,
     };
+    #[cfg(feature = "bundle")]
+    pub use crate::dataset::{ATDS_SCHEMA_VERSION, Batch, DataManifest, DatasetSplit, Modality};
     pub use crate::diff_attn::{DiffAttentionConfig, DifferentialAttention, diff_lambda_init};
     pub use crate::fastformer::Fastformer;
     pub use crate::flash::{Flash, FlashConfig, FlashNorm, Gau};

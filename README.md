@@ -13,15 +13,16 @@
 [![Explorer](https://img.shields.io/badge/Attention_Explorer-42_interactive_offline-f97316)](https://anas-rz.github.io/attention-rs/visualizer/)
 [![Rust](https://img.shields.io/badge/Rust-2024_%7C_candle_0.11-dea584)](Cargo.toml)
 
-[**🚀 42-Mechanism Offline Visualizer**](https://anas-rz.github.io/attention-rs/visualizer/) · [**🗺️ Real-World Model Atlas (28 Models)**](https://anas-rz.github.io/attention-rs/models/) · [**⚡ Production Serving Guide**](https://anas-rz.github.io/attention-rs/serving/) · [**📊 Benchmarks**](https://anas-rz.github.io/attention-rs/benchmarks/)
+[**🧩 AutoTransformer Studio (Drag & Drop + Colab)**](https://anas-rz.github.io/attention-rs/studio/) · [**🚀 42-Mechanism Visualizer**](https://anas-rz.github.io/attention-rs/visualizer/) · [**🗺️ Model Atlas (28 Models)**](https://anas-rz.github.io/attention-rs/models/) · [**⚡ Serving Guide**](https://anas-rz.github.io/attention-rs/serving/)
 
 </div>
 
 ---
 
-> **Two free interactive offline labs — zero install required:**
-> 1. **[Interactive Attention Explorer](https://anas-rz.github.io/attention-rs/visualizer/)** ([offline HTML](docs/assets/attention-viz/offline.html)): type your own sentence, drag temperature `τ`, compare any two of **42 attention mechanisms** side-by-side, inspect BertViz-style token arcs, or play Quiz Mode.
-> 2. **[Real-World Model Attention Atlas](https://anas-rz.github.io/attention-rs/models/)** ([offline HTML](docs/assets/model-atlas/offline.html)): inspect what **28 real open-weight & published models** (Amazon Ergo 1.1T, DeepSeek-V3/R1, Llama 3.1/4, Qwen3/Qwen3-Next, Gemma 2/3, gpt-oss, FLUX.1, AlphaFold2, …) actually use, simulate their KV cache from `4K` to `1M`, and copy their exact `attention-rs` Rust config in one click.
+> **Three free interactive offline labs — zero install required:**
+> 1. **[AutoTransformer Studio (Drag-and-Drop AutoML)](https://anas-rz.github.io/attention-rs/studio/)** ([offline HTML](docs/assets/auto-studio/offline.html) · [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/anas-rz/attention-rs/blob/main/notebooks/auto_transformer_colab.ipynb)): drag-and-drop Text, Image, Audio, Video, or Multimodal Transformers, auto-pick optimal attention for your hardware, standardize datasets with **ATDS v1**, and download a 1-click Google Colab `.ipynb` or pure-Rust train/fine-tune/deploy project.
+> 2. **[Interactive Attention Explorer](https://anas-rz.github.io/attention-rs/visualizer/)** ([offline HTML](docs/assets/attention-viz/offline.html)): type your own sentence, drag temperature `τ`, compare any two of **42 attention mechanisms** side-by-side, inspect BertViz-style token arcs, or play Quiz Mode.
+> 3. **[Real-World Model Attention Atlas](https://anas-rz.github.io/attention-rs/models/)** ([offline HTML](docs/assets/model-atlas/offline.html)): inspect what **28 real open-weight & published models** (Amazon Ergo 1.1T, DeepSeek-V3/R1, Llama 3.1/4, Qwen3/Qwen3-Next, Gemma 2/3, gpt-oss, FLUX.1, AlphaFold2, …) actually use, simulate their KV cache from `4K` to `1M`, and copy their exact `attention-rs` Rust config in one click.
 
 ## Why teams switch to `attention-rs`
 
