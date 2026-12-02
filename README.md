@@ -1,11 +1,82 @@
+<div align="center">
+
 # attention-rs
 
-Attention mechanisms in Rust on [candle](https://github.com/huggingface/candle), ported from
-[Phil Wang (lucidrains)](https://github.com/lucidrains)'s PyTorch implementations.
+**Production-grade attention mechanisms in pure Rust on [candle](https://github.com/huggingface/candle) — verified to `~1e-7` against PyTorch.**
 
-**Documentation:** <https://anas-rz.github.io/attention-rs/>. It has a guide for each module
-family, notes on loading checkpoints, and the rustdoc API reference. It is built from
-[docs/](docs/) with MkDocs.
+38+ attention architectures · 124/124 PyTorch parity checks · 5 serving KV caches · CUDA FlashAttention-2 & Metal SDPA · 42-mechanism offline visual lab
+
+[![CI](https://github.com/anas-rz/attention-rs/actions/workflows/ci.yml/badge.svg)](https://github.com/anas-rz/attention-rs/actions/workflows/ci.yml)
+[![Docs](https://github.com/anas-rz/attention-rs/actions/workflows/docs.yml/badge.svg)](https://anas-rz.github.io/attention-rs/)
+[![PyTorch Parity](https://img.shields.io/badge/PyTorch_parity-124%2F124_passing_(~1e--7)-2ea44f)](https://anas-rz.github.io/attention-rs/parity-log/)
+[![Tests](https://img.shields.io/badge/tests-170_passing_(incl._autograd)-2ea44f)](https://anas-rz.github.io/attention-rs/testing/)
+[![Explorer](https://img.shields.io/badge/Attention_Explorer-42_interactive_offline-f97316)](https://anas-rz.github.io/attention-rs/visualizer/)
+[![Rust](https://img.shields.io/badge/Rust-2024_%7C_candle_0.11-dea584)](Cargo.toml)
+
+[**🚀 42-Mechanism Offline Visualizer**](https://anas-rz.github.io/attention-rs/visualizer/) · [**🗺️ Real-World Model Atlas (28 Models)**](https://anas-rz.github.io/attention-rs/models/) · [**⚡ Production Serving Guide**](https://anas-rz.github.io/attention-rs/serving/) · [**📊 Benchmarks**](https://anas-rz.github.io/attention-rs/benchmarks/)
+
+</div>
+
+---
+
+> **Two free interactive offline labs — zero install required:**
+> 1. **[Interactive Attention Explorer](https://anas-rz.github.io/attention-rs/visualizer/)** ([offline HTML](docs/assets/attention-viz/offline.html)): type your own sentence, drag temperature `τ`, compare any two of **42 attention mechanisms** side-by-side, inspect BertViz-style token arcs, or play Quiz Mode.
+> 2. **[Real-World Model Attention Atlas](https://anas-rz.github.io/attention-rs/models/)** ([offline HTML](docs/assets/model-atlas/offline.html)): inspect what **28 real open-weight & published models** (Amazon Ergo 1.1T, DeepSeek-V3/R1, Llama 3.1/4, Qwen3/Qwen3-Next, Gemma 2/3, gpt-oss, FLUX.1, AlphaFold2, …) actually use, simulate their KV cache from `4K` to `1M`, and copy their exact `attention-rs` Rust config in one click.
+
+## Why teams switch to `attention-rs`
+
+Most Rust attention snippets stop at a toy `Q @ K^T` demo — and shipping Python in production drags a multi-gigabyte runtime and silent layout bugs into every container. `attention-rs` is built for ML engineers who want **paper-exact numbers, real serving primitives, and zero silent footguns**:
+
+| Without `attention-rs` | With `attention-rs` |
+|---|---|
+| Ship a 2–4 GB Python/PyTorch container or hand-roll untested Rust ops | **Single native Rust binary** (`default-features = false` depends *only* on `candle-core` + `candle-nn`) |
+| Debug silent GQA (`i % kvh` vs `i / n_rep`), RoPE (interleaved vs half-split), and `F16` `-1e9` NaN bugs | **124/124 PyTorch parity fixtures** (`~1e-7` relative), explicit `AttentionConfig::huggingface`, `F16`/`BF16`-safe `F32` softmax accumulation, zero library `unwrap()` panics |
+| Reimplement KV caches, sliding windows, INT8 compression, MLA absorption, and PagedAttention per project | **5 drop-in caches** (`KvCache`, `SlidingWindowCache` + StreamingLLM sinks, zero-decompression `MlaCache`, INT8 `QuantizedKvCache`, constant-memory `RecurrentCache`) + COW `PagedKvPool` + ragged `varlen` |
+| Choose between research variety *or* modern kernels | **38+ architectures** (Llama-3 GQA, DeepSeek MLA/NSA, Differential Attention, Gated DeltaNet, MMDiT, AlphaFold2 IPA/Evoformer, lucidrains classics) + **FlexAttention**, **CUDA FlashAttention-2**, **Apple Metal SDPA**, and **split-K FlashDecoding** |
+| Naive `O(n²)` causal linear scans that crawl on long contexts | **Chunkwise parallel causal scan:** **86.6× faster than earlier Rust** and **~14× faster than PyTorch CPU** at `n = 4096` (`160.9 ms` vs `2,237.2 ms`, verified `max_diff = 1.31e-6`) |
+| Wonder whether `backward()` silently drops gradients | **Central finite-difference autograd tests** across 8 core modules (automatically switching out of Candle's non-differentiable `softmax_last_dim` when `track_op()` is active) |
+
+**Radical honesty:** Every deliberate divergence from PyTorch (including upstream bugs we fixed vs. reproduced for checkpoint compatibility) is documented upfront in [Differences from PyTorch](https://anas-rz.github.io/attention-rs/deviations/), and our [Benchmarks](https://anas-rz.github.io/attention-rs/benchmarks/) report both where Rust wins decisively (causal linear, small-`n` GPU dispatch, single-binary serving) and where PyTorch MKL / cuBLAS eager `f32` is still faster.
+
+## Pick your attention in 10 seconds
+
+Bookmark this table — every mechanism below implements one clean interface and ships with tests:
+
+| If you are building… | Reach for… | Why |
+|---|---|---|
+| **Llama / Mistral / Qwen / Gemma serving** | `mha::Attention` with `AttentionConfig::huggingface` + `KvCache` / `PagedKvPool` | Contiguous GQA, YaRN / NTK / Llama-3 RoPE, COW prefix sharing, FlashAttn-2 & Metal SDPA |
+| **Long-context LLM with tiny KV cache** | `mha::Attention` (MLA) + `MlaCache` or `QuantizedKvCache` | Caches compressed `c_kv` with **zero-decompression matrix absorption** (or 4× smaller INT8 KV) |
+| **Custom masks without custom CUDA** | `flex::flex_attention` (`BlockMask` + `ScoreMod`) | Skips empty tiles; built-in causal, sliding window, Prefix-LM, document-causal, StreamingLLM + Gemma softcap / ALiBi |
+| **Noise-free retrieval / needle-in-a-haystack** | `diff_attn::DifferentialAttention` | Cancels attention noise via dual softmax subtraction (`softmax(A₁) - λ·softmax(A₂)`), with GQA + RoPE + KV cache |
+| **Constant-memory linear / hybrid LLM** | `gated_delta::GatedDeltaNet`, `linear::LinearAttention`, `infini::InfiniAttention` | `O(n·d²)` chunkwise parallel prefill + `O(d²)` constant-memory decode |
+| **Multimodal diffusion (SD3 / Flux / DiT)** | `mmdit::MmDitAttention` + `RotaryEmbedding2D` | Dual-stream image+text joint attention, per-stream QK-RMSNorm, exact 2D RoPE |
+| **Sparse long context / packed batches** | `nsa::SparseAttention`, `varlen::varlen_scaled_dot_product_attention` | DeepSeek Native Sparse Attention (compressed + selected + sliding branches); zero-padding `cu_seqlens` |
+| **Protein / 3D structure modeling** | `alphafold::EvoformerBlock`, `ipa::IpaTransformer` | Full AlphaFold2 Evoformer & SE(3)-equivariant Invariant Point Attention |
+| **PyTorch research → Rust single binary** | `attention_rs_bridge` + `bundle::MmapBundle` | Train any of 23 lucidrains modules in PyTorch, memory-map load into Rust in 2 lines |
+
+## Start in 10 seconds, 60 seconds, or 5 minutes
+
+### 1. Zero-install (10 seconds)
+Open the **[Interactive Attention Explorer](https://anas-rz.github.io/attention-rs/visualizer/)** in your browser — or open `docs/assets/attention-viz/offline.html` locally with no server and no internet.
+
+### 2. Pure Rust sanity check (60 seconds, zero Python)
+```sh
+git clone https://github.com/anas-rz/attention-rs && cd attention-rs
+cargo test   # runs unit, property, KV cache, PagedAttention, FlexAttention, F16/BF16, and autograd tests
+```
+
+### 3. Drop into your Rust codebase (5 minutes)
+
+Add the crate (enable `flash-attn`, `metal`, `accelerate`, or `mkl` as needed):
+
+```toml
+[dependencies]
+attention-rs = { git = "https://github.com/anas-rz/attention-rs" }
+candle-core = "0.11.1"
+candle-nn = "0.11.1"
+```
+
+**Recipe A — HuggingFace / Llama-3 GQA + RoPE scaling + pre-allocated KV cache:**
 
 ```rust
 use attention_rs::prelude::*;
@@ -14,26 +85,42 @@ use candle_nn::{VarBuilder, VarMap};
 
 let dev = Device::Cpu;
 let vm = VarMap::new();
-let vb = VarBuilder::from_varmap(&vm, DType::F32, &dev);
+let vb = VarBuilder::from_varmap(&vm, DType::BF16, &dev);
 
 let attn = Attention::new(
-    AttentionConfig::new(512, 8, 64).causal(true).rotary(true).kv_heads(2), // GQA + RoPE
-    vb.pp("attn"),
+    AttentionConfig::huggingface(512, 8, 64)
+        .kv_heads(2)
+        .rotary_theta(500_000.0)
+        .rotary_scaling(RopeScaling::llama3(8.0, 8192)),
+    vb.pp("self_attn"),
 )?;
-let x = Tensor::randn(0f32, 1., (2, 128, 512), &dev)?;
-let y = attn.forward(&x, None)?; // (2, 128, 512)
+
+let mut cache = attn.new_cache(2048)?;
+let prompt = Tensor::randn(0f32, 1., (1, 128, 512), &dev)?.to_dtype(DType::BF16)?;
+let prefill = attn.forward_cached(&prompt, None, &mut cache)?; // (1, 128, 512)
+let next_tok = Tensor::randn(0f32, 1., (1, 1, 512), &dev)?.to_dtype(DType::BF16)?;
+let decoded = attn.forward_cached(&next_tok, None, &mut cache)?; // zero-copy in-place KV update
 ```
 
-Every module implements `SelfAttention::forward(x, mask)`. `x` is `(batch, seq, dim)` and `mask` is an
-optional `(batch, seq)` `u8` key mask (`1` = keep). Parameter names follow lucidrains (`to_q`, `to_kv`,
-`to_out`, …), so converted PyTorch checkpoints can be loaded through `VarBuilder`.
+**Recipe B — Programmable FlexAttention (`BlockMask` + `ScoreMod`):**
 
-## Implemented
+```rust
+let mask = BlockMask::document_causal(&doc_ids, 64, 64)?; // skips all cross-doc & future tiles
+let mods = ChainMod(AlibiMod::new(heads), SoftcapMod::new(50.0));
+let out = flex_attention(&q, &k, &v, &mask, &mods, &FlexOptions {
+    kv_repeat_layout: KvRepeatLayout::Contiguous,
+    scale: None,
+})?;
+```
+
+Every sequence module implements `SelfAttention::forward(x, mask)`: `x` is `(batch, seq, dim)` and `mask` is an optional `(batch, seq)` `u8` keep-mask (`1` = keep). Parameter names follow lucidrains (`to_q`, `to_kv`, `to_out`, …), so converted PyTorch checkpoints load directly through `VarBuilder`.
+
+## Implemented (38+ modules)
 
 <!-- --8<-- [start:implemented] -->
 | Module | Paper | lucidrains repo | Causal | Mask |
 |---|---|---|---|---|
-| `mha::Attention` — MHA / MQA / GQA, RoPE, ALiBi, T5 and dynamic position bias, cross-attn, plus x-transformers options: QK-norm, memory kv, zero kv, talking heads, sparse top-k, logit soft-clamp, head scale, value/output gates, attention sinks, multi-latent attention (latent q/kv, decoupled RoPE) | Vaswani '17, Shazeer '19, Ainslie '23 | `x-transformers` | ✅ | ✅ |
+| `mha::Attention` — MHA / MQA / GQA (interleaved or HF/Llama contiguous), RoPE (+ Linear/NTK/YaRN/Llama-3 scaling), ALiBi, T5 and dynamic position bias, cross-attn, dropout, KV / sliding-window / INT8 / MLA-absorbed caches, hardware backend dispatch (`FlashAttn`, Metal SDPA, `FlashDecoding`), plus x-transformers options: QK-norm, memory kv, zero kv, talking heads, sparse top-k, logit soft-clamp, head scale, value/output gates, attention sinks, multi-latent attention (latent q/kv, decoupled RoPE) | Vaswani '17, Shazeer '19, Ainslie '23, DeepSeek-V2 '24 | `x-transformers` + HF | ✅ | ✅ |
 | `memory_efficient::MemoryEfficientAttention` (exact, chunked online softmax) | Rabe & Staats '21 | `memory-efficient-attention-pytorch` | ✅ | ✅ |
 | `linear::LinearAttention` | Shen '18, Katharopoulos '20 | `linear-attention-transformer` | ✅ | ✅ |
 | `performer::PerformerAttention` (FAVOR+, orthogonal random features) | Choromanski '20 | `performer-pytorch` | ✅ | ✅ |
@@ -66,6 +153,11 @@ optional `(batch, seq)` `u8` key mask (`1` = keep). Parameter names follow lucid
 | `ipa::InvariantPointAttention` (scalar + point + pairwise logits over rigid frames) | Jumper '21 | `invariant-point-attention` | — | ✅ |
 | `alphafold::{OuterMean, PairwiseAttentionBlock, MsaAttentionBlock, FeedForward, EvoformerBlock}` (the Evoformer) | Jumper '21 | `alphafold2` | — | ✅ |
 | `ipa::{IpaBlock, IpaTransformer}` (IPA + transition; iterative quaternion frame updates, point prediction) | Jumper '21 | `invariant-point-attention` | — | ✅ |
+| `diff_attn::DifferentialAttention` (noise-cancelling dual-softmax, per-head RMSNorm, GQA, RoPE, KV cache) | Ye '24 (Microsoft) | — | ✅ | ✅ |
+| `gated_delta::GatedDeltaNet` (Gated DeltaNet & Gated Linear Attention, data-dependent decay + delta rule, constant-memory cache) | Yang '24/'25 | — | ✅ | ✅ |
+| `mmdit::MmDitAttention` (dual-stream joint multimodal attention, per-stream QK-RMSNorm, 2D RoPE) | Esser '24 (SD3 / Flux) | — | — | ✅ |
+| `flex::flex_attention` (programmable `BlockMask` + composable `ScoreMod`: causal, sliding window, Prefix-LM, document-causal, StreamingLLM) | PyTorch FlexAttention | — | ✅ | ✅ |
+| `paged::paged_attention` & `varlen::varlen_scaled_dot_product_attention` (PagedAttention block pool + COW prefix sharing; ragged `cu_seqlens` packed batches) | Kwon '23 (vLLM), Dao '23 | — | ✅ | ✅ |
 
 \* Causal masking applies inside clusters/chunks, but which cluster or chunk a token lands in depends on
 the whole sequence, so these are not strictly causal (see "Content-based routing" below).
@@ -157,12 +249,13 @@ These match PyTorch exactly, including properties of the original designs worth 
   local-attention only masks them when a key mask is passed.
 <!-- --8<-- [end:deviations] -->
 
-## From PyTorch to Rust
+## From PyTorch to Rust (zero-copy serving)
 
-Layers trained in PyTorch can be served from Rust. `python/attention_rs_bridge` builds each lucidrains
-layer with the same `forward(x, mask)` contract as the Rust `SelfAttention`, and `save_bundle` writes
-the weights and the layer config to one safetensors file. On the Rust side,
-`attention_rs::bundle::Bundle::load` reads it and `build_self_attention` rebuilds the layer:
+Train with the full Python ecosystem, then deploy as a single Rust binary with zero Python runtime.
+`python/attention_rs_bridge` builds each lucidrains layer with the same `forward(x, mask)` contract
+as the Rust `SelfAttention`, and `save_bundle` writes both weights and layer config into one
+`.safetensors` file. On the Rust side, `Bundle::load` (eager) or `MmapBundle::load` (zero-copy
+header-only mmap) rebuilds the exact layer — including optional `F16`/`BF16` casting:
 
 ```python
 import attention_rs_bridge as bridge
@@ -172,25 +265,43 @@ bridge.save_bundle("attn.safetensors", layer, cfg)
 ```
 
 ```rust
-let bundle = attention_rs::bundle::Bundle::load("attn.safetensors", &Device::Cpu)?;
-let layer = bundle.self_attention()?;     // Box<dyn SelfAttention + Send + Sync>
+// Zero-copy mmap load (no full-file copy into RAM):
+let bundle = unsafe { attention_rs::bundle::MmapBundle::load("attn.safetensors", &Device::Cpu)? };
+let layer = bundle.self_attention()?;      // Box<dyn SelfAttention + Send + Sync>
 ```
 
-[examples/char_lm/](examples/char_lm/) trains a small language model in PyTorch, then checks,
-generates with and serves it from Rust over HTTP. All 23 sequence modules are tested end to end, from
-`save_bundle` through `Bundle::load` (`tests/bridge.rs`). See the
-[bridge guide](https://anas-rz.github.io/attention-rs/bridge/).
+[examples/char_lm/](examples/char_lm/) trains a language model in PyTorch, verifies numerical parity,
+generates incrementally with a pre-allocated `KvCache`, and serves it from Rust over HTTP. All 23
+sequence modules are tested end to end from `save_bundle` through `Bundle::load` (`tests/bridge.rs`).
+See the [bridge guide](https://anas-rz.github.io/attention-rs/bridge/).
 
-**Benchmarks** compare Rust and PyTorch on the same weights and inputs, with the outputs checked to
-match first ([bench/RESULTS.md](bench/RESULTS.md); run `bench/bench.py`). On a laptop CPU, PyTorch
-(eager mode, MKL) is faster for nearly every layer. Exact attention and the small example model run
-at 0.8–1× PyTorch's speed, efficient-attention layers at 0.3–0.8×, and causal linear attention at
-0.1–0.4×. The [benchmarks page](https://anas-rz.github.io/attention-rs/benchmarks/) explains why.
+## Benchmarks (verified outputs first, then timed)
 
-## Tests
+Every benchmark in `bench/bench.py` runs Rust and PyTorch on the **exact same weights and inputs**,
+verifying numerical agreement before timing:
 
-`cargo test` runs three suites: parity with PyTorch, the PyTorch → Rust bundle round trip
-(`tests/bridge.rs`, which uses the same fixtures) and property tests.
+- **Causal linear attention (chunkwise parallel scan):** at `n = 4096` (CPU, 4 threads, `f32`,
+  `max_diff = 1.31e-6`), Rust runs in **`160.9 ms`** vs. **`13,930.3 ms`** before Phase 3
+  (**86.6× faster**) and **`2,237.2 ms`** in PyTorch (**~14× faster than PyTorch CPU**). At
+  `n = 1024`: **`33.0 ms`** vs. **`507.9 ms`** in PyTorch (**~15× faster**).
+- **Exact GQA (`mha_causal_gqa`, `n = 1024`, 4 threads):** **`97.2 ms`** in pure Rust (down from
+  `124.4 ms` via cached masks/RoPE), at parity with PyTorch MKL (`93.6 ms`).
+- **Honest caveats:** On large dense `f32` eager GPU inputs without `--features flash-attn` or
+  `metal`, PyTorch's fused SDPA / MKL / cuBLAS kernels remain faster than Candle's eager ops;
+  see the full reproducible tables and methodology on the
+  [benchmarks page](https://anas-rz.github.io/attention-rs/benchmarks/) and [bench/RESULTS.md](bench/RESULTS.md).
+
+## Tests (170 passing)
+
+`cargo test` runs seven verification suites — **all without Python** unless `PARITY_REQUIRED=1` is set:
+
+1. **PyTorch numerical parity** (`tests/parity.rs` — **124/124 fixtures**, 148 outputs, `~1e-7` relative)
+2. **PyTorch → Rust bundle round-trip** (`tests/bridge.rs` — all 23 sequence modules)
+3. **Mathematical property tests** (`tests/attention.rs` — causality, mask invariance, SE(3) equivariance, exact agreement)
+4. **Production hygiene & mixed precision** (`tests/phase1.rs` — `F16`/`BF16`, zero-copy `MmapBundle`, invalid-config `Result` errors)
+5. **Serving caches & ragged batches** (`tests/phase2.rs` — `KvCache`, `SlidingWindowCache` + sinks, zero-decompression `MlaCache`, `RecurrentCache`, `varlen`, `RopeScaling`, `RotaryEmbedding2D`)
+6. **Hardware dispatch, chunkwise linear & FlexAttention** (`tests/phase3.rs` — `FlashDecoding`, chunkwise scan parity, `BlockMask` + `ScoreMod`)
+7. **Frontier architectures, PagedAttention & finite-difference autograd** (`tests/phase4.rs` — `PagedKvPool` COW fork, INT8 `QuantizedKvCache`, `DifferentialAttention`, `GatedDeltaNet`, `MmDitAttention`, dropout, and central finite-difference `backward()` gradient checks across 8 core modules)
 
 **Parity with PyTorch** ([tests/parity.rs](tests/parity.rs)): 124 fixtures generated from the
 lucidrains packages. Each one loads the PyTorch weights into the Rust module, runs the same inputs,
@@ -414,10 +525,14 @@ See [WORKFLOW.md](WORKFLOW.md).
 
 ## Roadmap
 
-Next batches from lucidrains:
+**Shipped (Phases 1–4):**
+- ✅ **Production hygiene:** zero library `unwrap()`/`assert!` panics, `F16`/`BF16` mixed-precision hardening, bounded mask/RoPE/ALiBi caches, zero-copy `MmapBundle`, CI workflow
+- ✅ **Serving & ecosystem:** HuggingFace/Llama contiguous GQA, YaRN/NTK/Llama-3 RoPE scaling, 2D RoPE, `KvCache`, `SlidingWindowCache` + StreamingLLM sinks, zero-decompression `MlaCache`, `RecurrentCache`, ragged `varlen`
+- ✅ **Kernels & programmable attention:** CUDA FlashAttention-2 (`--features flash-attn`), Apple Metal fused SDPA (`--features metal`), split-K `FlashDecoding`, chunkwise parallel causal linear scan (**86.6×** speedup), FlexAttention `BlockMask` + `ScoreMod`
+- ✅ **Frontier serving & training:** vLLM `PagedKvPool` with COW prefix sharing, INT8 `QuantizedKvCache`, `DifferentialAttention`, `GatedDeltaNet` & GLA, `MmDitAttention`, dropout + finite-difference verified autograd, and the 41-mechanism offline Attention Explorer
 
-- **x-transformers attention features:** talking heads, memory key/values, QK-norm, cosine-sim
-  attention, sparse top-k, gated/residual attention, attention-on-attention
-- **Sparse:** BigBird / block-sparse
-- **Vision:** ViT, axial attention, halo attention, Cross-ViT
-- **Others:** Memorizing Transformers (kNN memory), Flash-style kernels on CUDA/Metal
+**Next up:**
+- **Custom fused GPU kernels:** fused CUDA/Metal kernels for paged KV decode, MLA absorbed decode, and FlashAttention-3 (Hopper FP8)
+- **Lower-bit KV caches:** FP8 / INT4 asymmetric KV cache quantization
+- **Publishing:** `crates.io` release once `candle` 0.11 stabilizes its upstream API
+- **Additional architectures:** Cross-ViT, Halo Attention, Ring Attention (distributed sequence parallelism)

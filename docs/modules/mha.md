@@ -47,21 +47,36 @@ let y = causal.forward(&x, None)?;
 let gqa = Attention::new(AttentionConfig::new(64, 8, 16).kv_heads(2), vb.pp("gqa"))?;
 ```
 
-!!! warning "Head order"
+!!! tip "Head order & HuggingFace / Llama preset"
 
-    Query head `i` uses kv head `i % kv_heads`, as in x-transformers' `(r kvh)` repetition. The
-    HF/Llama convention is `i / n_rep`. Converting Llama-style weights therefore needs a
-    permutation of the query heads.
+    By default `kv_repeat_layout` is `KvRepeatLayout::Interleaved` (`i % kv_heads`, matching
+    x-transformers). Pass `.kv_repeat_layout(KvRepeatLayout::Contiguous)` — or use the
+    `AttentionConfig::huggingface(dim, heads, dim_head)` preset — for Llama / Mistral / Qwen /
+    Gemma ordering (`i / n_rep`) with full-head `HalfSplit` RoPE.
 
 ## Positions
 
 | Option | Builder | Notes |
 |---|---|---|
 | Rotary (RoPE) | `.rotary(true)` | interleaved pairs, rotating `dim_head / 2` features by default |
-| Rotary width | `.rotary_dim(n)` | rotate `n` features per head instead |
-| ALiBi | `.alibi(true)` | queries right-aligned against keys, as in x-transformers |
+| Rotary width / base / layout | `.rotary_dim(n)`, `.rotary_theta(t)`, `.rotary_layout(l)` | supports `Interleaved` and `HalfSplit`, any `theta` (e.g. `500_000.0`) |
+| Long-context RoPE scaling | `.rotary_scaling(RopeScaling::...)` | `Linear`, `Ntk`, `Yarn` (with automatic `mscale`), `Llama3` |
+| ALiBi | `.alibi(true)` | queries right-aligned against keys, cached per device |
 | T5 bias | `.rel_pos(RelPosBias::T5 { num_buckets, max_distance })` | loaded from `rel_pos.*` |
 | Dynamic bias | `.rel_pos(RelPosBias::Dynamic { dim, depth, log_distance, norm })` | MLP over distances |
+
+## Caching, kernels & training
+
+- **KV caches:** `Attention` implements `CachedAttention` (`KvCache`), plus
+  `forward_cached_sliding` (`SlidingWindowCache` + StreamingLLM sinks), `forward_cached_mla`
+  (`MlaCache` with zero-decompression matrix absorption), and `forward_cached_quantized`
+  (`QuantizedKvCache`, INT8).
+- **Hardware backends:** `.backend(AttentionBackend::Auto)` automatically dispatches to CUDA
+  FlashAttention-2 (`--features flash-attn`), Apple Metal fused SDPA (`--features metal`), or
+  split-K `FlashDecoding` on long single-token decode.
+- **Dropout & autograd:** `.dropout(p)` with `forward_train(x, context, mask, true)` applies
+  attention dropout during training; `backward()` is verified against finite differences. See
+  [Production serving & kernels](../serving.md).
 
 ```rust
 let t5 = Attention::new(

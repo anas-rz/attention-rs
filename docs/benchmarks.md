@@ -40,11 +40,37 @@ parity/.venv/bin/python bench/bench.py --char-lm char_lm.safetensors   # adds th
 The results are written to `bench/results.json` and `bench/RESULTS.md`; the table below is the
 latter.
 
-## Summary
+## Phase 3 update: chunkwise causal linear & cached masks
+
+Phase 3 replaced the sequential per-token causal linear scan with a **chunkwise parallel scan**
+(`DEFAULT_LINEAR_CHUNK_SIZE = 64`), added bounded on-device caches for `causal_mask`, RoPE
+`cos`/`sin`, and ALiBi biases, and added optional `--features flash-attn` (CUDA FlashAttention-2)
+and `--features metal` (Apple Silicon fused SDPA).
+
+Re-running `bench/bench.py` (`RAYON_NUM_THREADS=4`, `--release`, CPU, `f32`, `dim = 512`, 8 heads ×
+64, outputs verified matching PyTorch to `max_diff = 1.31e-6`) flips causal linear attention from
+the slowest layer to a decisive Rust win:
+
+| Case | Length | Pre-Phase-3 Rust | Phase 3 Rust | PyTorch (MKL, 4t) | Speedup vs. old Rust | Speedup vs. PyTorch |
+|---|---:|---:|---:|---:|---:|---:|
+| `linear_causal` | `n = 1024` | `2,054.19 ms` | **`32.99 ms`** | `507.92 ms` | **62.3×** | **15.4× faster** |
+| `linear_causal` | `n = 4096` | `13,930.25 ms` | **`160.87 ms`** | `2,237.19 ms` | **86.6×** | **13.9× faster** |
+| `mha_causal_gqa` | `n = 1024` | `124.42 ms` | **`97.15 ms`** | `93.62 ms` | **1.28×** | **~1.0× (at parity)** |
+
+!!! note "About the full historical baseline tables below"
+
+    The full CPU (`bench/RESULTS.md`) and GPU (`bench/RESULTS_gpu.md`) tables below were captured
+    prior to Phase 3 (eager Candle `gemm` CPU / one-kernel-per-op CUDA, before chunkwise linear
+    scan, mask/RoPE caching, `--features flash-attn`, `--features metal`, and `--features mkl`).
+    We keep them published verbatim for transparency; rerun `bench/bench.py` on your target machine
+    (with `--features mkl`, `accelerate`/`metal`, or `flash-attn`) for current end-to-end numbers.
+
+## Pre-Phase-3 baseline summary
 
 In every row where the outputs were compared, Rust's matched PyTorch's. Reformer's LSH rows aren't
-compared, because PyTorch draws new random rotations on every call. **On this CPU, PyTorch is
-faster for nearly every layer.** Rust is closest for exact attention and small models.
+compared, because PyTorch draws new random rotations on every call. **On that pre-Phase-3 eager CPU
+baseline, PyTorch MKL was faster for nearly every layer**, with Rust closest for exact attention
+and small models.
 
 | Kind of layer | Rust speed vs. PyTorch (1 thread) | (4 threads) |
 |---|---|---|

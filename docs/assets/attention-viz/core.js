@@ -68,46 +68,83 @@
    * A short "document" whose words come from four topics. Words of the same topic get nearby
    * vectors, so content-based modules (Routing, Reformer, Sinkhorn, NSA) visibly group them.
    */
-  const TEXT = (
-    "the cat sat on the warm mat while a dog slept near the old barn . birds sang in the tall " +
-    "trees and the farmer walked to the river with his dog before rain came over the hills . " +
-    "the cat watched the birds from the barn roof as the sun went down behind the trees"
-  ).split(" ");
+  const PRESETS = {
+    story:
+      "the cat sat on the warm mat while a dog slept near the old barn . birds sang in the tall " +
+      "trees and the farmer walked to the river with his dog before rain came over the hills . " +
+      "the cat watched the birds from the barn roof as the sun went down behind the trees",
+    code:
+      "fn attend ( q , k , v ) { let sim = matmul ( q , k ) ; let attn = softmax ( sim ) ; " +
+      "let out = matmul ( attn , v ) ; return out }",
+    echo:
+      "cat dog bird cat river dog bird cat barn river dog cat bird roof cat dog",
+    recall:
+      "key alpha is red ; key beta is blue ; key gamma is gold ; key delta is green ; " +
+      "question : what color is beta ? answer : blue",
+  };
+  const TEXT = PRESETS.story.split(" ");
   const TOPIC = {};
-  ["cat", "dog", "birds", "farmer"].forEach((w) => (TOPIC[w] = 0));
-  ["mat", "barn", "trees", "river", "hills", "roof", "sun", "rain"].forEach((w) => (TOPIC[w] = 1));
-  ["sat", "slept", "sang", "walked", "came", "watched", "went"].forEach((w) => (TOPIC[w] = 2));
-  const TOPIC_NAMES = ["animals", "places", "actions", "small words"];
+  ["cat", "dog", "birds", "bird", "farmer", "alpha", "beta", "gamma", "delta"].forEach((w) => (TOPIC[w] = 0));
+  ["mat", "barn", "trees", "river", "hills", "roof", "sun", "rain", "red", "blue", "gold", "green"].forEach((w) => (TOPIC[w] = 1));
+  ["sat", "slept", "sang", "walked", "came", "watched", "went", "matmul", "softmax", "attend", "return"].forEach((w) => (TOPIC[w] = 2));
+  const TOPIC_NAMES = ["animals / keys", "places / values", "actions / ops", "small words"];
   const D = 6;
 
-  function makeCtx(seed) {
+  function hashWord(w) {
+    let h = 2166136261 >>> 0;
+    for (let i = 0; i < w.length; i++) {
+      h ^= w.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return h >>> 0;
+  }
+
+  function makeCtx(seed, customText = "", temp = 1.0) {
     const rng = mulberry32(1000 + seed * 7919);
     const centers = Array.from({ length: 4 }, () => Array.from({ length: D }, () => gauss(rng) * 1.3));
     const wordVec = {};
+    const customTokens = (customText || "")
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean);
+    const baseWords = customTokens.length >= 2 ? customTokens : TEXT;
     const N = 96;
-    const words = Array.from({ length: N }, (_, t) => TEXT[t % TEXT.length]);
+    const words = Array.from({ length: N }, (_, t) => baseWords[t % baseWords.length]);
     const k = [];
     const q = [];
     const v = [];
     words.forEach((w) => {
-      const topic = TOPIC[w] ?? 3;
-      if (!wordVec[w]) wordVec[w] = add(centers[topic], Array.from({ length: D }, () => gauss(rng) * 0.45));
-      const kv = add(wordVec[w], Array.from({ length: D }, () => gauss(rng) * 0.25));
+      const wl = w.toLowerCase();
+      const topic = TOPIC[wl] != null ? TOPIC[wl] : hashWord(wl) % 4;
+      if (!wordVec[wl]) {
+        const wr = mulberry32(hashWord(wl) ^ (seed * 2654435761));
+        wordVec[wl] = add(
+          centers[topic],
+          Array.from({ length: D }, () => gauss(wr) * 0.55),
+        );
+      }
+      const kv = add(wordVec[wl], Array.from({ length: D }, () => gauss(rng) * 0.22));
       k.push(kv);
-      q.push(add(kv, Array.from({ length: D }, () => gauss(rng) * 0.35)));
+      q.push(add(kv, Array.from({ length: D }, () => gauss(rng) * 0.3)));
       v.push(Array.from({ length: D }, () => gauss(rng)));
     });
-    const sc = 1.6 / Math.sqrt(D);
+    const safeTemp = Math.max(0.15, Number(temp) || 1.0);
+    const sc = 1.6 / (Math.sqrt(D) * safeTemp);
     return {
       seed,
+      customText,
+      temp: safeTemp,
       rng,
       D,
       words,
-      topic: (t) => TOPIC[words[t]] ?? 3,
+      topic: (t) => {
+        const wl = words[t].toLowerCase();
+        return TOPIC[wl] != null ? TOPIC[wl] : hashWord(wl) % 4;
+      },
       k,
       q,
       v,
-      /** scaled dot product between two vectors */
+      /** scaled dot product between two vectors (scaled by 1 / temperature) */
       s: (a, b) => dot(a, b) * sc,
       sc,
       /** a fresh random vector, deterministic for a given (seed, salt) */
@@ -362,6 +399,7 @@
 
   const FAMILIES = [
     ["exact", "Exact"],
+    ["frontier", "Frontier & serving"],
     ["efficient", "Efficient"],
     ["sparse", "Content-based sparse"],
     ["recurrence", "Memory & recurrence"],
@@ -371,6 +409,7 @@
   ];
   const TAGS = [
     ["lm", "Language models (causal)"],
+    ["serving", "Production serving / KV cache"],
     ["long", "Long sequences"],
     ["stream", "Streaming / unbounded input"],
     ["exact-result", "Needs the exact result"],
@@ -379,6 +418,107 @@
     ["protein", "Proteins & 3-D structure"],
     ["encoder", "Encoders / classification"],
   ];
+
+  const COMPARE_PRESETS = [
+    ["MHA vs Differential", "mha", "diff_attn"],
+    ["MHA vs NSA", "mha", "nsa"],
+    ["Linear vs Gated DeltaNet", "linear", "gated_delta"],
+    ["MHA vs FlexAttention", "mha", "flex"],
+    ["Local vs StreamingLLM/Flex", "local", "flex"],
+    ["MHA vs MLA (DeepSeek)", "mha", "mla"],
+    ["Padded vs Varlen", "mha", "varlen"],
+  ];
+
+  function gridSparsity(p) {
+    if (!p || p.kind !== "grid" || !p.nr || !p.nc) return null;
+    let active = 0;
+    const total = p.nr * p.nc;
+    for (let r = 0; r < p.nr; r++) {
+      for (let c = 0; c < p.nc; c++) {
+        if (p.cells[r][c] && p.cells[r][c].cat) active++;
+      }
+    }
+    return { active, total, pct: ((1 - active / total) * 100).toFixed(0) };
+  }
+
+  function rowEntropy(row) {
+    const ws = row.filter((x) => x && x.cat && x.w > 0).map((x) => x.w);
+    const sum = ws.reduce((a, b) => a + b, 0);
+    if (!ws.length || sum <= 0) return null;
+    let H = 0;
+    for (const w of ws) {
+      const p = w / sum;
+      if (p > 1e-12) H -= p * Math.log2(p);
+    }
+    return H;
+  }
+
+  /** BertViz-style curved Bezier attention arcs for the currently focused query row. */
+  function renderArcs(p, r, onPickRow) {
+    const nc = p.nc;
+    if (nc > 36 || !p.colLabel || !p.rowLabel) return null;
+    const row = p.cells[r] || [];
+    const maxW = Math.max(1e-9, ...row.map((x) => (x && x.w > 0 ? x.w : 0)));
+    const slotW = Math.max(28, Math.min(48, Math.floor(680 / Math.max(nc, 6))));
+    const W = Math.max(300, nc * slotW + 24);
+    const arcH = 74;
+    const H = arcH + 34;
+    const xOf = (c) => 12 + c * slotW + slotW / 2;
+    const selfCol = p.rowTok && p.colTok ? range(0, nc).find((c) => p.colTok(c) === p.rowTok(r)) : r < nc ? r : 0;
+    const qx = xOf(selfCol != null ? selfCol : Math.min(r, nc - 1));
+    const parts = [];
+    for (let c = 0; c < nc; c++) {
+      const cell = row[c];
+      if (!cell || !cell.cat) continue;
+      const kx = xOf(c);
+      const normW = cell.w == null ? 0.75 : Math.max(0, Math.min(1, cell.w / maxW));
+      if (normW < 0.02) continue;
+      const sw = (1.1 + 3.6 * normW).toFixed(2);
+      const op = (0.18 + 0.8 * normW).toFixed(2);
+      const dist = Math.abs(kx - qx);
+      if (dist < 1) {
+        // Self-attention loop above the token
+        parts.push(
+          `<path class="av-arc c-${cell.cat}" d="M${qx - 6},${arcH} C${qx - 16},${arcH - 36} ${qx + 16},${arcH - 36} ${qx + 6},${arcH}" stroke-width="${sw}" stroke-opacity="${op}"/>`,
+        );
+      } else {
+        const lift = Math.min(arcH - 8, 20 + dist * 0.24);
+        const mx = (qx + kx) / 2;
+        parts.push(
+          `<path class="av-arc c-${cell.cat}" d="M${qx},${arcH} Q${mx},${arcH - lift} ${kx},${arcH}" stroke-width="${sw}" stroke-opacity="${op}"/>`,
+        );
+      }
+    }
+    const labels = [];
+    for (let c = 0; c < nc; c++) {
+      const cx = xOf(c);
+      const isSelf = c === selfCol;
+      const cell = row[c];
+      const lbl = p.colLabel(c);
+      const short = lbl.length > 7 ? lbl.slice(0, 6) + "…" : lbl;
+      const cls = "av-arctok" + (isSelf ? " is-self" : cell && cell.cat ? " is-hit" : "");
+      labels.push(
+        `<g class="${cls}" data-c="${c}" transform="translate(${cx},${arcH + 16})"><text text-anchor="middle">${esc(short)}</text></g>`,
+      );
+    }
+    const wrap = h(
+      "div",
+      { class: "av-arcs" },
+      h("div", { class: "av-arcs-head" }, `Attention arcs from query ${r} “${p.rowLabel(r)}” (click any token below to jump)`),
+      h("div", {
+        class: "av-svg",
+        html: `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="Token attention arcs">${parts.join("")}${labels.join("")}</svg>`,
+      }),
+    );
+    wrap.querySelectorAll(".av-arctok").forEach((gEl) => {
+      gEl.addEventListener("click", () => {
+        const c = Number(gEl.getAttribute("data-c"));
+        const tok = p.colTok ? p.colTok(c) : c;
+        if (tok != null && tok >= 0 && tok < p.nr && onPickRow) onPickRow(tok);
+      });
+    });
+    return wrap;
+  }
 
   const registry = [];
   const AV = (window.AttentionViz = {
@@ -411,7 +551,21 @@
       this.mods = registry;
       this.byId = Object.fromEntries(this.mods.map((m) => [m.id, m]));
       const fromUrl = new URLSearchParams(window.location.search).get("m");
-      this.state = { id: this.byId[fromUrl] ? fromUrl : "mha", family: "all", tag: "all", q: "", seed: 1 };
+      this.state = {
+        id: this.byId[fromUrl] ? fromUrl : "mha",
+        family: "all",
+        tag: "all",
+        q: "",
+        seed: 1,
+        customText: "",
+        temp: 1.0,
+        showArcs: true,
+        mode: "explore", // "explore" | "compare" | "quiz"
+        cmpA: "mha",
+        cmpB: "diff_attn",
+        cmpRow: 8,
+        quiz: { score: 0, total: 0, streak: 0, current: null, options: [], picked: null },
+      };
       this.params = {};
       this.focus = null;
       this.stage = {};
@@ -427,14 +581,125 @@
       return this.byId[this.state.id];
     }
     ctx() {
-      if (!this._ctx || this._ctx.seed !== this.state.seed) this._ctx = makeCtx(this.state.seed);
+      if (
+        !this._ctx ||
+        this._ctx.seed !== this.state.seed ||
+        this._ctx.customText !== this.state.customText ||
+        this._ctx.temp !== this.state.temp
+      ) {
+        this._ctx = makeCtx(this.state.seed, this.state.customText, this.state.temp);
+      }
       return this._ctx;
     }
 
     build() {
       this.root.innerHTML = "";
       this.root.classList.add("av");
-      // toolbar
+
+      // Fun interactive playground bar: custom sentence, presets, temperature, and modes
+      const sentenceInput = h("input", {
+        type: "text",
+        class: "av-prompt-input",
+        value: this.state.customText,
+        placeholder: "Type your own sentence to test live (e.g. 'the cat watched the cat near the river')…",
+        "aria-label": "Custom input tokens",
+        oninput: (e) => {
+          this.state.customText = e.target.value;
+          this._thumbs = {};
+          this.renderActiveView();
+        },
+      });
+      const presetBtns = [
+        ["Story", ""],
+        ["Code", PRESETS.code],
+        ["Echo", PRESETS.echo],
+        ["Recall", PRESETS.recall],
+      ].map(([label, text]) =>
+        h(
+          "button",
+          {
+            type: "button",
+            class: "av-chip av-preset",
+            onclick: () => {
+              this.state.customText = text;
+              sentenceInput.value = text;
+              this._thumbs = {};
+              this.renderActiveView();
+            },
+          },
+          label,
+        ),
+      );
+
+      const tempOut = h("output", {}, "1.0×");
+      const tempSlider = h("input", {
+        type: "range",
+        min: 0.2,
+        max: 3.0,
+        step: 0.1,
+        value: this.state.temp,
+        "aria-label": "Softmax temperature",
+        oninput: (e) => {
+          this.state.temp = parseFloat(e.target.value);
+          tempOut.textContent = this.state.temp.toFixed(1) + "×";
+          this.renderActiveView();
+        },
+      });
+
+      const modeBtns = [
+        ["explore", "🧭 Explore"],
+        ["compare", "⚖️ Compare two"],
+        ["quiz", "🎯 Quiz me!"],
+      ].map(([k, label]) =>
+        h(
+          "button",
+          {
+            type: "button",
+            class: "av-tab av-modebtn",
+            "data-mode": k,
+            "aria-selected": String(this.state.mode === k),
+            onclick: () => this.setMode(k),
+          },
+          label,
+        ),
+      );
+      const surpriseBtn = h(
+        "button",
+        {
+          type: "button",
+          class: "av-btn av-surprise",
+          title: "Jump to a random attention mechanism",
+          onclick: () => {
+            const others = this.mods.filter((x) => x.id !== this.state.id);
+            const pick = others[Math.floor(Math.random() * others.length)] || this.mods[0];
+            this.setMode("explore");
+            this.select(pick.id, true);
+          },
+        },
+        "🎲 Surprise me",
+      );
+      this.modeBtns = modeBtns;
+
+      const playground = h(
+        "div",
+        { class: "av-playground" },
+        h(
+          "div",
+          { class: "av-playground-row" },
+          h("div", { class: "av-modebar", role: "tablist" }, modeBtns),
+          surpriseBtn,
+          h("label", { class: "av-tempctl", title: "Lower τ = sharper focus; higher τ = flatter weights" }, "Temperature τ ", tempOut, tempSlider),
+        ),
+        h(
+          "div",
+          { class: "av-playground-row av-prompt-row" },
+          h("span", { class: "av-prompt-label" }, "Your tokens:"),
+          sentenceInput,
+          h("div", { class: "av-presets" }, presetBtns),
+        ),
+      );
+
+      // Explore toolbar + gallery
       const search = h("input", {
         type: "search",
         class: "av-search",
@@ -462,12 +727,15 @@
       this.gallery = h("div", { class: "av-gallery", role: "list" });
       this.count = h("span", { class: "av-count" });
       this.detail = h("section", { class: "av-detail", "aria-live": "polite" });
+      this.exploreWrap = h("div", { class: "av-explorewrap" }, h("div", { class: "av-toolbar" }, search, tagSel, this.count), famChips, this.gallery, this.detail);
+      this.compareWrap = h("section", { class: "av-compare-arena", hidden: true });
+      this.quizWrap = h("section", { class: "av-quiz-arena", hidden: true });
       this.table = h("div", { class: "av-tablewrap" });
       this.root.append(
-        h("div", { class: "av-toolbar" }, search, tagSel, this.count),
-        famChips,
-        this.gallery,
-        this.detail,
+        playground,
+        this.exploreWrap,
+        this.compareWrap,
+        this.quizWrap,
         h("details", { class: "av-compare" }, h("summary", {}, "Compare every attention type in one table"), this.table),
       );
       this.renderGallery();
@@ -475,8 +743,25 @@
       this.renderTable();
       window.addEventListener("resize", () => {
         clearTimeout(this._rz);
-        this._rz = setTimeout(() => this.renderStage(), 120);
+        this._rz = setTimeout(() => this.renderActiveView(), 120);
       });
+    }
+
+    setMode(mode) {
+      this.state.mode = mode;
+      this.stopTimers();
+      this.modeBtns.forEach((b) => b.setAttribute("aria-selected", String(b.dataset.mode === mode)));
+      this.exploreWrap.hidden = mode !== "explore";
+      this.compareWrap.hidden = mode !== "compare";
+      this.quizWrap.hidden = mode !== "quiz";
+      if (mode === "quiz" && !this.state.quiz.current) this.nextQuiz();
+      this.renderActiveView();
+    }
+
+    renderActiveView() {
+      if (this.state.mode === "explore") this.renderStage();
+      else if (this.state.mode === "compare") this.renderCompare();
+      else if (this.state.mode === "quiz") this.renderQuiz();
     }
 
     setFilter(k, v) {
@@ -593,6 +878,21 @@
       m.params.forEach((p) => controls.append(this.control(m, P, p)));
       controls.append(
         h("button", { type: "button", class: "av-btn", onclick: () => { this.state.seed++; this.renderStage(); }, title: "Draw new random token vectors and weights" }, "↻ New random input"),
+        h(
+          "button",
+          {
+            type: "button",
+            class: "av-btn",
+            "aria-pressed": String(this.state.showArcs),
+            title: "Toggle curved attention arcs between tokens",
+            onclick: (e) => {
+              this.state.showArcs = !this.state.showArcs;
+              e.target.setAttribute("aria-pressed", String(this.state.showArcs));
+              this.renderStage();
+            },
+          },
+          "🌈 Token arcs",
+        ),
       );
       if (m.stages) {
         const cur = this.stage[m.id] || m.stages[0][0];
@@ -777,9 +1077,18 @@
       if (b.panels.some((p) => p.kind === "grid" && p.cells.some((r) => r.some((x) => x && x.w != null))))
         el.append(h("p", { class: "av-hint" }, "Darker = larger weight. Weights come from toy token vectors; press ↻ for new ones. Hover or tap a row or cell, or focus the grid and use the arrow keys."));
 
-      // token strip + readout
+      // token strip + arcs + readout
       const fp = b.panels[this.focus.p];
-      if (fp && fp.kind === "grid" && fp.strip && fp.hover === "row") el.append(this.strip(fp, this.focus.r));
+      if (fp && fp.kind === "grid" && fp.strip && fp.hover === "row") {
+        el.append(this.strip(fp, this.focus.r));
+        if (this.state.showArcs) {
+          const arcs = renderArcs(fp, this.focus.r, (newR) => {
+            this.focus = { ...this.focus, r: newR };
+            this.renderStage();
+          });
+          if (arcs) el.append(arcs);
+        }
+      }
       const ro = b.readout != null ? b.readout : fp && fp.kind === "grid" ? this.readout(fp, this.focus) : "";
       if (ro) el.append(h("div", { class: "av-readout", html: ro }));
 
@@ -910,6 +1219,13 @@
         let s = `<b>${esc(p.rowName)} ${f.r}</b> ${name} reads <b>${total}</b> of ${p.nc} ${esc(p.colName)} columns`;
         if (parts.length) s += `: ${parts.join(", ")}`;
         if (top) s += `. Largest weight: ${esc(p.colName)} ${top.c} “${esc(p.colLabel(top.c))}” (${fmt(top.w, 3)})`;
+        const H = rowEntropy(row);
+        const sp = gridSparsity(p);
+        if (H != null || sp) {
+          const bits = H != null ? `Row entropy: <b>${H.toFixed(2)} bits</b>` : "";
+          const spTxt = sp ? `Matrix sparsity: <b>${sp.pct}%</b> (${sp.active}/${sp.total} active cells)` : "";
+          s += `<br><span class="av-tip">${[bits, spTxt].filter(Boolean).join(" · ")}</span>`;
+        }
         const cell = row[f.c];
         if (cell && cell.tip) s += `<br><span class="av-tip">${cell.tip}</span>`;
         return s + ".";
@@ -1070,6 +1386,252 @@
         h("p", { class: "av-hint", html: (m.costNote || "") + " Units: query-key interactions per head (one dot product of size dim_head)." }),
         svg,
         tip,
+      );
+    }
+
+    // ------------------------------------------------------------ side-by-side compare mode
+
+    renderCompare() {
+      const wrap = this.compareWrap;
+      wrap.innerHTML = "";
+      const seqMods = this.mods.filter((m) => m.input === "sequence" || m.id === "flex" || m.id === "varlen" || m.id === "mla");
+      if (!this.byId[this.state.cmpA]) this.state.cmpA = seqMods[0].id;
+      if (!this.byId[this.state.cmpB]) this.state.cmpB = seqMods[1] ? seqMods[1].id : seqMods[0].id;
+
+      const sel = (key) =>
+        h(
+          "select",
+          {
+            class: "av-select",
+            onchange: (e) => {
+              this.state[key] = e.target.value;
+              this.renderCompare();
+            },
+          },
+          seqMods.map((m) => h("option", { value: m.id, selected: m.id === this.state[key] ? true : null }, `${m.name} (${m.cost || ""})`)),
+        );
+
+      const quick = h(
+        "div",
+        { class: "av-chips" },
+        COMPARE_PRESETS.filter(([, a, b]) => this.byId[a] && this.byId[b]).map(([label, a, b]) =>
+          h(
+            "button",
+            {
+              type: "button",
+              class: "av-chip",
+              "aria-pressed": String(this.state.cmpA === a && this.state.cmpB === b),
+              onclick: () => {
+                this.state.cmpA = a;
+                this.state.cmpB = b;
+                this.renderCompare();
+              },
+            },
+            label,
+          ),
+        ),
+      );
+
+      const mA = this.byId[this.state.cmpA];
+      const mB = this.byId[this.state.cmpB];
+      const ctx = this.ctx();
+      const buildOne = (m) => {
+        const P = Object.fromEntries(m.params.map((p) => [p.k, p.def]));
+        if ("n" in P) P.n = 16;
+        if ("causal" in P) P.causal = true;
+        const b = m.build(P, ctx, { focus: { p: 0, r: this.state.cmpRow, c: 0 }, initial: false });
+        const fp = b.panels[b.focusPanel || 0];
+        const p = fp && fp.kind === "grid" ? fp : b.panels.find((x) => x.kind === "grid");
+        return { m, P, b, p };
+      };
+      const A1 = buildOne(mA);
+      const B1 = buildOne(mB);
+      const maxRow = Math.min(A1.p ? A1.p.nr - 1 : 0, B1.p ? B1.p.nr - 1 : 0);
+      this.state.cmpRow = Math.max(0, Math.min(this.state.cmpRow, maxRow));
+
+      const avail = Math.max(260, Math.floor(((this.root.clientWidth || 720) - 48) / 2));
+      const colCard = (item, sideLabel) => {
+        const p = item.p;
+        const sp = gridSparsity(p);
+        const { svg, g } = p ? renderGrid(p, { r: this.state.cmpRow, c: 0 }, avail) : { svg: "<p>No grid view</p>", g: null };
+        const holder = h("div", { class: "av-svg", html: svg });
+        if (p && g) {
+          holder.addEventListener("mousemove", (ev) => {
+            const rect = holder.querySelector("svg").getBoundingClientRect();
+            const r = Math.floor(((ev.clientY - rect.top) * (g.w / rect.width) - g.top) / g.cs);
+            if (r >= 0 && r < p.nr && r !== this.state.cmpRow) {
+              this.state.cmpRow = r;
+              this.renderCompare();
+            }
+          });
+        }
+        return h(
+          "div",
+          { class: "av-cmp-card" },
+          h(
+            "div",
+            { class: "av-cmp-head" },
+            h("strong", {}, `${sideLabel}: ${item.m.name}`),
+            h("code", { class: "av-badge av-badge--mono" }, item.m.cost || "—"),
+            sp ? h("span", { class: "av-badge" }, `${sp.pct}% sparse`) : null,
+          ),
+          holder,
+          p && p.strip ? this.strip(p, Math.min(this.state.cmpRow, p.nr - 1)) : null,
+          h("p", { class: "av-hint", html: item.m.summary }),
+        );
+      };
+
+      const metrics = [];
+      if (A1.p && B1.p && A1.p.nr === B1.p.nr && A1.p.nc === B1.p.nc) {
+        metrics.push(`Mean |weight diff|: <b>${fmt(weightError(A1.p.cells, B1.p.cells), 4)}</b>`);
+      }
+      if (mA.costFn && mB.costFn) {
+        const cA = mA.costFn(16384, A1.P);
+        const cB = mB.costFn(16384, B1.P);
+        if (cA > 0 && cB > 0) {
+          const ratio = cA > cB ? `${(cA / cB).toFixed(1)}× less work in ${esc(mB.name)}` : `${(cB / cA).toFixed(1)}× less work in ${esc(mA.name)}`;
+          metrics.push(`At n = 16k: <b>${ratio}</b>`);
+        }
+      }
+
+      wrap.append(
+        h("h3", {}, "Side-by-side attention comparison"),
+        quick,
+        h(
+          "div",
+          { class: "av-toolbar" },
+          h("span", {}, "Left:"),
+          sel("cmpA"),
+          h("span", {}, "Right:"),
+          sel("cmpB"),
+          h("button", { type: "button", class: "av-btn", onclick: () => { this.state.seed++; this.renderCompare(); } }, "↻ New input"),
+        ),
+        metrics.length ? h("div", { class: "av-readout", html: metrics.join(" · ") + " · Hover either grid to sync rows." }) : null,
+        h("div", { class: "av-cmp-grid" }, colCard(A1, "A"), colCard(B1, "B")),
+      );
+    }
+
+    // ------------------------------------------------------------ guess-the-attention quiz mode
+
+    quizPool() {
+      const preferred = [
+        "mha", "local", "linformer", "nystrom", "linear", "performer", "memory_compressed",
+        "long_short", "h_transformer", "flash", "sinkhorn", "routing", "reformer", "nsa",
+        "infini", "block_recurrent", "perceiver", "axial", "diff_attn", "gated_delta",
+        "mmdit", "flex", "paged", "varlen", "mla",
+      ];
+      return preferred.map((id) => this.byId[id]).filter(Boolean);
+    }
+
+    nextQuiz() {
+      const pool = this.quizPool();
+      const prev = this.state.quiz.current;
+      const choices = pool.filter((m) => m.id !== prev);
+      const target = choices[Math.floor(Math.random() * choices.length)] || pool[0];
+      const distractors = pool.filter((m) => m.id !== target.id).sort(() => Math.random() - 0.5).slice(0, 3);
+      const options = [target, ...distractors].sort(() => Math.random() - 0.5);
+      this.state.quiz.current = target.id;
+      this.state.quiz.options = options.map((m) => m.id);
+      this.state.quiz.picked = null;
+      this.state.seed++;
+    }
+
+    renderQuiz() {
+      const wrap = this.quizWrap;
+      wrap.innerHTML = "";
+      const q = this.state.quiz;
+      if (!q.current) this.nextQuiz();
+      const target = this.byId[q.current];
+      const P = Object.fromEntries(target.params.map((p) => [p.k, p.def]));
+      const b = target.build(P, this.ctx(), { focus: { p: 0, r: 6, c: 3 }, initial: false });
+      const fp = b.panels[b.focusPanel || 0];
+      const p = fp && fp.kind === "grid" ? fp : b.panels.find((x) => x.kind === "grid");
+      const visual = p
+        ? h("div", { class: "av-svg", html: renderGrid(p, { r: Math.min(6, p.nr - 1), c: 0 }, 420).svg })
+        : fp && fp.kind === "custom"
+          ? fp.render(this, 420)
+          : h("p", {}, "(Visual unavailable)");
+
+      const answered = q.picked != null;
+      const correct = q.picked === target.id;
+
+      const optBtns = q.options.map((oid) => {
+        const om = this.byId[oid];
+        let cls = "av-btn av-quiz-opt";
+        if (answered) {
+          if (oid === target.id) cls += " is-correct";
+          else if (oid === q.picked) cls += " is-wrong";
+        }
+        return h(
+          "button",
+          {
+            type: "button",
+            class: cls,
+            disabled: answered ? true : null,
+            onclick: () => {
+              if (q.picked != null) return;
+              q.picked = oid;
+              q.total++;
+              if (oid === target.id) {
+                q.score++;
+                q.streak++;
+              } else {
+                q.streak = 0;
+              }
+              this.renderQuiz();
+            },
+          },
+          h("strong", {}, om.name),
+          h("small", {}, om.cost || ""),
+        );
+      });
+
+      wrap.append(
+        h(
+          "div",
+          { class: "av-quiz-head" },
+          h("h3", {}, "🎯 Guess the attention mechanism!"),
+          h(
+            "div",
+            { class: "av-badges" },
+            h("span", { class: "av-badge av-badge--ok" }, `Score: ${q.score} / ${q.total}`),
+            h("span", { class: "av-badge" }, q.streak >= 2 ? `🔥 Streak: ${q.streak}` : `Streak: ${q.streak}`),
+          ),
+        ),
+        h(
+          "p",
+          { class: "av-hint" },
+          `Clues: family = ${FAMILIES.find((f) => f[0] === target.family)[1]} · complexity = ${target.cost || "—"} · causal = ${target.causal}`,
+        ),
+        h("div", { class: "av-quiz-stage" }, visual, h("div", { class: "av-quiz-opts" }, optBtns)),
+        answered
+          ? h(
+              "div",
+              { class: "av-readout" },
+              h("div", {
+                html:
+                  (correct ? "<b>✅ Spot on!</b> " : `<b>❌ Almost!</b> It was <b>${esc(target.name)}</b>. `) +
+                  target.summary,
+              }),
+              h(
+                "div",
+                { class: "av-animrow" },
+                h("button", { type: "button", class: "av-btn", onclick: () => { this.nextQuiz(); this.renderQuiz(); } }, "Next mystery →"),
+                h(
+                  "button",
+                  {
+                    type: "button",
+                    class: "av-btn",
+                    onclick: () => {
+                      this.setMode("explore");
+                      this.select(target.id, true);
+                    },
+                  },
+                  `Explore ${target.name} →`,
+                ),
+              ),
+            )
+          : null,
       );
     }
 

@@ -1,5 +1,5 @@
 site_name: attention-rs
-site_description: Attention mechanisms in Rust on candle, ported from lucidrains' PyTorch implementations and checked against them.
+site_description: Production-grade attention mechanisms in pure Rust on candle — 38+ architectures, 124/124 PyTorch parity (~1e-7), serving KV caches, FlashAttention-2/Metal SDPA, FlexAttention, and a 42-mechanism offline visual lab.
 site_url: https://anas-rz.github.io/attention-rs/
 repo_url: https://github.com/anas-rz/attention-rs
 repo_name: anas-rz/attention-rs
@@ -40,12 +40,14 @@ validation:
   unrecognized_links: warn
   anchors: warn
 
-# The attention explorer (visualizer.md). The scripts do nothing on pages without its container.
+# The attention explorer (visualizer.md) and model atlas (models.md). Scripts no-op on other pages.
 extra_css:
   - assets/attention-viz/viz.css
+  - assets/model-atlas/atlas.css
 extra_javascript:
   - assets/attention-viz/core.js
   - assets/attention-viz/modules.js
+  - assets/model-atlas/atlas.js
 
 markdown_extensions:
   - admonition
@@ -74,8 +76,11 @@ nav:
   - Getting started: getting-started.md
   - Concepts: concepts.md
   - Attention explorer: visualizer.md
+  - Real-world model atlas: models.md
+  - Production serving & kernels: serving.md
   - Modules:
       - Multi-head attention: modules/mha.md
+      - Frontier & programmable: modules/frontier.md
       - Efficient attention: modules/efficient.md
       - Content-based sparse attention: modules/sparse.md
       - Memory and recurrence: modules/recurrence.md

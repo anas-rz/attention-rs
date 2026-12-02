@@ -235,6 +235,142 @@
 .md-typeset .av-table { font-size: 0.66rem; display: table; }
 .md-typeset .av-table td, .md-typeset .av-table th { padding: 0.35rem 0.6rem; }
 
+/* ------------------------------------------------------------------ interactive playground, arcs, compare & quiz */
+
+.av-playground {
+  background: var(--av-raised);
+  border: 1px solid var(--av-line);
+  border-radius: 0.55rem;
+  padding: 0.6rem 0.75rem;
+  margin-bottom: 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.av-playground-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.8rem;
+  align-items: center;
+}
+.av-modebar { display: flex; flex-wrap: wrap; gap: 0.3rem; }
+.av-modebtn { font-weight: 600; }
+.av-surprise {
+  border-color: var(--av-accent);
+  color: var(--av-accent);
+  font-weight: 600;
+}
+.av-surprise:hover {
+  background: var(--av-accent);
+  color: #fff;
+  border-color: var(--av-accent);
+}
+.av-tempctl {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  color: var(--av-ink2);
+}
+.av-tempctl output { color: var(--av-ink); font-weight: 600; min-width: 2.2rem; }
+.av-tempctl input[type="range"] { width: 6.5rem; accent-color: var(--av-accent); }
+.av-prompt-row { gap: 0.45rem; }
+.av-prompt-label { font-weight: 600; color: var(--av-ink2); white-space: nowrap; }
+.av-prompt-input {
+  flex: 1 1 16rem;
+  min-width: 0;
+  font: inherit;
+  color: var(--av-ink);
+  background: var(--av-surface);
+  border: 1px solid var(--av-line);
+  border-radius: 0.35rem;
+  padding: 0.32rem 0.6rem;
+}
+.av-prompt-input:focus { outline: 2px solid var(--av-accent); outline-offset: 1px; }
+.av-presets { display: flex; flex-wrap: wrap; gap: 0.25rem; }
+.av-preset { font-size: 0.66rem; padding: 0.14rem 0.55rem; }
+
+/* BertViz-style token arcs */
+.av-arcs {
+  margin: 0.5rem 0;
+  padding: 0.45rem 0.6rem;
+  background: var(--av-raised);
+  border: 1px solid var(--av-line);
+  border-radius: 0.4rem;
+}
+.av-arcs-head { font-size: 0.66rem; color: var(--av-ink2); margin-bottom: 0.2rem; }
+.av svg .av-arc { fill: none; stroke: var(--cat); stroke-linecap: round; }
+.av svg .av-arctok { cursor: pointer; }
+.av svg .av-arctok text { fill: var(--av-ink2); font-size: 9.5px; }
+.av svg .av-arctok.is-hit text { fill: var(--av-ink); font-weight: 600; }
+.av svg .av-arctok.is-self text { fill: var(--av-accent); font-weight: 700; text-decoration: underline; }
+
+/* Side-by-side compare mode */
+.av-compare-arena, .av-quiz-arena {
+  border: 1px solid var(--av-line);
+  border-radius: 0.55rem;
+  padding: 0.85rem;
+  background: var(--av-surface);
+  margin-bottom: 1rem;
+}
+.av-cmp-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(19rem, 1fr));
+  gap: 1rem;
+  margin-top: 0.75rem;
+}
+.av-cmp-card {
+  border: 1px solid var(--av-line);
+  border-radius: 0.45rem;
+  padding: 0.65rem;
+  background: var(--av-raised);
+}
+.av-cmp-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  align-items: center;
+  margin-bottom: 0.4rem;
+}
+
+/* Quiz mode */
+.av-quiz-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+}
+.av-quiz-stage {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+  align-items: center;
+  margin: 0.75rem 0;
+}
+@media (min-width: 54rem) {
+  .av-quiz-stage { grid-template-columns: auto minmax(14rem, 1fr); }
+}
+.av-quiz-opts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  gap: 0.5rem;
+}
+.av-quiz-opt {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.15rem;
+  padding: 0.6rem 0.75rem;
+  border-radius: 0.45rem;
+  text-align: left;
+  transition: transform 0.08s ease, border-color 0.12s ease;
+}
+.av-quiz-opt:hover:not(:disabled) { transform: translateY(-1px); border-color: var(--av-accent); }
+.av-quiz-opt small { color: var(--av-ink2); font-family: var(--md-code-font-family, monospace); }
+.av-quiz-opt.is-correct { background: rgba(0, 184, 148, 0.18); border-color: var(--av-c3); }
+.av-quiz-opt.is-wrong { background: rgba(236, 70, 71, 0.16); border-color: var(--av-c8); }
+
 @media (prefers-reduced-motion: reduce) {
   .av-detail { scroll-behavior: auto; }
 }

@@ -2423,4 +2423,1069 @@ let y = attn.forward(&x, None)?; // (b, n, 512)`),
     thumbSvg:
       '<svg viewBox="0 0 64 64" width="64" height="64"><path class="av-chain" d="M6,40 L16,26 L26,34 L36,20 L46,30 L58,18" fill="none"/><g class="c-exact"><circle cx="6" cy="40" r="4"/><circle cx="16" cy="26" r="4"/><circle cx="26" cy="34" r="4"/><circle cx="36" cy="20" r="4"/><circle cx="46" cy="30" r="4"/><circle cx="58" cy="18" r="4"/></g></svg>',
   });
+
+  // ================================================================= FRONTIER & SERVING
+
+  R({
+    id: "mla",
+    name: "Multi-Latent Attention (MLA)",
+    rust: "mha::Attention + cache::MlaCache",
+    family: "frontier",
+    docs: "modules/mha.md#multi-latent-attention",
+    paper: "DeepSeek-V2 / V3 (2024)",
+    repo: "x-transformers + attention-rs",
+    causal: "yes",
+    mask: true,
+    exact: "exact",
+    input: "sequence",
+    cost: "O(n²), tiny KV cache",
+    tags: ["lm", "serving", "long", "exact-result"],
+    summary:
+      "Projects keys and values through a tiny shared low-rank <b>latent vector c_kv</b> (plus decoupled rotated key subheads). At inference time, <code>MlaCache</code> stores <em>only</em> <code>c_kv</code>, and <b>matrix absorption</b> folds <code>W_K</code> into <code>Q</code> and <code>W_V</code> after attention—cutting KV-cache memory by 8–64× without ever decompressing K or V.",
+    uses: [
+      "DeepSeek-V2/V3 style long-context LLM serving where KV cache RAM is the bottleneck",
+      "Higher quality than MQA/GQA at even smaller KV footprints",
+    ],
+    features: [
+      "<b>Compressed MlaCache:</b> caches only <code>(b, n, d_latent_kv)</code> instead of full <code>(b, 2·h, n, d_h)</code>",
+      "<b>Zero-decompression matrix absorption:</b> computes <code>(q·W_K)·c_kvᵀ</code> directly against cached latents",
+      "<b>Decoupled RoPE:</b> separates positional subheads so RoPE doesn't break absorption",
+    ],
+    caveats: ["With QK-norm enabled, keys must be decompressed before L2-normalisation (still saves KV RAM in <code>MlaCache</code>)."],
+    params: [
+      N(16, [8, 12, 16, 24]),
+      CAUSAL(true),
+      { k: "heads", label: "Heads h", values: [8, 16, 32, 64], def: 32 },
+      { k: "dlat", label: "Latent dim d_kv", values: [64, 128, 256, 512], def: 128 },
+      { k: "rope_sub", label: "Decoupled RoPE heads", values: [0, 1, 2], def: 1 },
+    ],
+    build(P, ctx) {
+      const n = P.n;
+      const rows = tokRows(ctx, n);
+      const cols = tokCols(ctx, n);
+      const p = matrix(ctx, {
+        title: "Absorbed MLA attention: (q · W_K) · c_kvᵀ + q_rope · k_ropeᵀ",
+        sub: "exact attention computed directly against compressed c_kv latents",
+        rows,
+        cols,
+        allow: (i, j) => {
+          if (P.causal && j > i) return null;
+          const l = ctx.s(rows[i].vec, cols[j].vec);
+          return P.rope_sub > 0 && Math.abs(i - j) <= 2
+            ? { cat: "summary", logit: l + 0.4, tip: "Absorbed latent c_kv + decoupled RoPE subhead contribution." }
+            : { cat: "summary", logit: l, tip: "Scored directly against cached low-rank latent c_kv (never decompressed)." };
+        },
+      });
+      const fullKv = 2 * P.heads * 64;
+      const mlaKv = P.dlat + P.rope_sub * 64;
+      const ratio = fullKv / mlaKv;
+      const memPanel = {
+        kind: "custom",
+        title: `KV cache per token: ${ratio.toFixed(1)}× smaller`,
+        cats: ["exact", "summary", "special"],
+        render: () => {
+          const wFull = 260;
+          const wLat = Math.max(8, (P.dlat / fullKv) * wFull);
+          const wRope = Math.max(P.rope_sub ? 4 : 0, ((P.rope_sub * 64) / fullKv) * wFull);
+          const el = document.createElement("div");
+          el.className = "av-svg";
+          el.innerHTML = `<svg viewBox="0 0 320 112" width="320" role="img" aria-label="MLA KV cache savings">
+            <text class="av-axis" x="8" y="16">Standard MHA KV (${fullKv} floats/tok)</text>
+            <rect class="c-exact" x="8" y="22" width="${wFull}" height="22" rx="4" fill-opacity="0.82"/>
+            <text class="av-celltext av-celltext--on" x="${8 + wFull / 2}" y="37" text-anchor="middle">K + V (${P.heads} heads × 2 × 64)</text>
+            <text class="av-axis" x="8" y="66">MlaCache (${mlaKv} floats/tok — ${ratio.toFixed(1)}× smaller!)</text>
+            <rect class="c-summary" x="8" y="72" width="${wLat.toFixed(1)}" height="22" rx="4" fill-opacity="0.9"/>
+            ${wRope ? `<rect class="c-special" x="${(8 + wLat + 2).toFixed(1)}" y="72" width="${wRope.toFixed(1)}" height="22" rx="4" fill-opacity="0.9"/>` : ""}
+            <text class="av-axis" x="${(8 + wLat + wRope + 8).toFixed(1)}" y="87">c_kv${P.rope_sub ? " + k_rope" : ""}</text>
+          </svg>`;
+          return el;
+        },
+      };
+      return {
+        panels: [p, memPanel],
+        legend: {
+          summary: "Absorbed latent c_kv (cached at low rank, never decompressed)",
+          special: "Decoupled rotated k_rope subheads",
+        },
+      };
+    },
+    io: (P) =>
+      seqIO(P, {
+        extraOut: [["cache", `MlaCache (b, n, ${P.dlat})`, "compressed latent cache"]],
+      }),
+    flow: (P) => [
+      { op: "Compress input into low-rank latent <b>c_kv</b>", shape: `(b, ${P.n}, ${P.dlat})`, note: "Only this tiny vector is written to MlaCache—cutting memory by 8–64×." },
+      { op: "Project decoupled RoPE key subheads directly from x", shape: `(b, ${P.rope_sub}, ${P.n}, d_h)`, note: "Keeps rotary position encoding separate so W_K absorption stays exact." },
+      { op: "Absorb W_K into Q: <b>q_abs = q · W_K</b>", shape: `(b, h, n_q, ${P.dlat})`, note: "During decode (n_q = 1), absorbing W_K into one query token avoids decompressing all past keys!" },
+      { op: "Score directly against cached latents: q_abs · c_kvᵀ", shape: `(b, h, ${P.n}, ${P.n})`, note: "Algebraically identical to full Q·Kᵀ." },
+      { op: "Weighted latent sum <b>attn · c_kv</b>, then project by W_Vᵀ", shape: `(b, h, ${P.n}, d_h)`, note: "Only the n_q output tokens are expanded back through W_V." },
+      mergeStep(P),
+    ],
+    costFn: (n) => n * n,
+    costNote: "Same O(n²) attention FLOPs as MHA, but KV cache memory and decode bandwidth shrink by 8–64×.",
+    rustCode: rsnip(`
+let mla = Attention::new(
+    AttentionConfig::new(512, 8, 64)
+        .causal(true).latent_q(128).latent_kv(64)
+        .rotary(true).latent_rope_subheads(2),
+    vb.pp("mla"),
+)?;
+let mut cache = MlaCache::new(4096);
+let y = mla.forward_cached_mla(&x, None, &mut cache)?;
+`),
+  });
+
+  R({
+    id: "diff_attn",
+    name: "Differential Attention",
+    rust: "diff_attn::DifferentialAttention",
+    family: "frontier",
+    docs: "modules/frontier.md#differential-attention",
+    paper: "Ye et al., Microsoft 2024 (Differential Transformer)",
+    causal: "yes",
+    mask: true,
+    exact: "different",
+    input: "sequence",
+    cost: "O(n²)",
+    tags: ["lm", "encoder", "serving"],
+    summary:
+      "Computes <b>two</b> softmax attention maps per head and subtracts them: <code>softmax(Q₁K₁ᵀ) − λ · softmax(Q₂K₂ᵀ)</code>. Like noise-cancelling headphones, irrelevant background tokens get similar mass in both maps and <b>cancel out</b>, leaving sharp focus on the real signal.",
+    uses: [
+      "Reducing hallucination and long-context needle-in-a-haystack distraction in LLMs",
+      "Drop-in replacement for MHA/GQA with identical parameter count (uses V dim = 2·d_h)",
+    ],
+    features: [
+      "<b>Learnable λ:</b> <code>exp(λ_q1·λ_k1) − exp(λ_q2·λ_k2) + λ_init(layer)</code>",
+      "<b>Per-head RMSNorm:</b> stabilises gradients across heads scaled by <code>(1 − λ_init)</code>",
+      "Full GQA, RoPE scaling, and <code>CachedAttention</code> (<code>KvCache</code>) support",
+    ],
+    caveats: ["Uses two Q/K dot products per head, so slightly more score work at the same parameter budget."],
+    params: [
+      N(12, [8, 12, 16, 24]),
+      CAUSAL(true),
+      { k: "lam", label: "Cancel factor λ", values: [0.0, 0.3, 0.5, 0.7, 0.9], def: 0.7 },
+    ],
+    build(P, ctx) {
+      const n = P.n;
+      const rows = tokRows(ctx, n);
+      const cols = tokCols(ctx, n);
+      // Construct a second key/query pair sharing the same common-mode noise vector plus small perturbation
+      const noise = ctx.rand(701, 0.8);
+      const s1 = (i, j) => ctx.s(rows[i].vec, cols[j].vec) + 0.55 * ctx.s(noise, cols[j].vec);
+      const s2 = (i, j) => 0.35 * ctx.s(rows[i].vec, cols[j].vec) + 0.65 * ctx.s(noise, cols[j].vec) + 0.2 * dot(ctx.rand(800 + i, 0.4), cols[j].vec);
+
+      const p1 = matrix(ctx, {
+        title: "Map 1: softmax(Q₁ K₁ᵀ / √d)",
+        sub: "signal + background noise",
+        rows,
+        cols,
+        strip: false,
+        allow: (i, j) => (P.causal && j > i ? null : { cat: "exact", logit: s1(i, j) }),
+      });
+      const p2 = matrix(ctx, {
+        title: "Map 2: softmax(Q₂ K₂ᵀ / √d)",
+        sub: "estimates common-mode noise",
+        rows,
+        cols,
+        strip: false,
+        allow: (i, j) => (P.causal && j > i ? null : { cat: "bias", logit: s2(i, j) }),
+      });
+      const pDiff = matrix(ctx, {
+        title: `Differential: Map 1 − ${P.lam} · Map 2`,
+        sub: "noise cancels → sharper signal!",
+        rows,
+        cols,
+        mode: "raw",
+        allow: (i, j) => {
+          if (P.causal && j > i) return null;
+          const a1 = p1.cells[i][j].w;
+          const a2 = p2.cells[i][j].w;
+          const dw = a1 - P.lam * a2;
+          return {
+            cat: dw >= 0 ? "exact" : "bias",
+            w: Math.abs(dw),
+            tip: `Map1 (${fmt(a1, 3)}) − ${P.lam}×Map2 (${fmt(a2, 3)}) = <b>${fmt(dw, 3)}</b>`,
+          };
+        },
+      });
+      return {
+        panels: [pDiff, p1, p2],
+        focusPanel: 0,
+        legend: {
+          exact: "Positive differential weight (kept signal)",
+          bias: "Noise map / negative subtraction term",
+        },
+        note: "Drag <b>λ</b> from <code>0.0</code> (standard softmax) up to <code>0.9</code> and watch background tokens fade out!",
+      };
+    },
+    io: (P) => seqIO(P),
+    flow: (P) => [
+      { op: "Project into paired queries/keys (Q₁, Q₂, K₁, K₂) and wide V", shape: `Q,K (b, 2h, ${P.n}, d)  V (b, h, ${P.n}, 2d)`, note: "Two sub-heads of size d match one standard head of size 2d." },
+      { op: "Apply RoPE to Q and K; compute two separate softmax maps", shape: `A₁, A₂ (b, h, ${P.n}, ${P.n})`, note: "Both maps see the same causal / padding mask." },
+      { op: "Subtract: <b>(A₁ − λ · A₂) · V</b>", shape: `(b, h, ${P.n}, 2d)`, note: "Common-mode attention sinks and irrelevant tokens cancel out." },
+      { op: "Per-head RMSNorm × (1 − λ_init) and output projection", shape: `(b, ${P.n}, dim)`, note: "Normalises each head independently before merging." },
+    ],
+    costFn: (n) => 2 * n * n,
+    costNote: "Two QKᵀ score matrices per head (same order O(n²) as MHA).",
+    rustCode: rsnip(`
+let diff = DifferentialAttention::new(
+    DiffAttentionConfig::new(512, 8, 32).kv_heads(2).causal(true).layer_idx(3),
+    vb.pp("diff"),
+)?;
+let mut cache = diff.new_cache(2048)?;
+let y = diff.forward_cached(&x, None, &mut cache)?;
+`),
+  });
+
+  R({
+    id: "gated_delta",
+    name: "Gated DeltaNet & GLA",
+    rust: "gated_delta::GatedDeltaNet",
+    family: "frontier",
+    docs: "modules/frontier.md#gated-deltanet-gated-linear-attention-gla",
+    paper: "Yang et al. 2024/2025 (GLA & Gated DeltaNet)",
+    causal: "yes",
+    mask: true,
+    exact: "different",
+    input: "sequence",
+    cost: "O(n · d²), O(d²) state",
+    tags: ["lm", "long", "stream", "serving"],
+    summary:
+      "Modern linear-time recurrent attention used in hybrid LLMs (Qwen3-Next, Kimi). Keeps a fixed-size <b>d × d associative memory S</b> updated with a data-dependent <b>forget gate α_t</b> and an error-correcting <b>delta rule β_t</b> that erases stale key-value associations before writing new ones.",
+    uses: [
+      "Ultra-long context LLMs with O(1) constant KV memory per token",
+      "Hybrid architectures interleaving 3× Gated DeltaNet layers with 1× full softmax layer",
+    ],
+    features: [
+      "<b>Delta rule:</b> writes only the prediction error <code>v_t − α_t · Sᵀk_t</code>, sharply improving associative recall",
+      "<b>GLA mode:</b> toggle off the delta rule to see pure Gated Linear Attention (exponential decay)",
+      "<b>Constant-memory cache:</b> <code>GatedDeltaCache</code> decodes in O(d²) per token forever",
+    ],
+    caveats: ["Finite d × d state capacity: exact verbatim copy over huge passages still benefits from occasional softmax layers."],
+    params: [
+      N(16, [8, 12, 16, 24]),
+      { k: "delta", type: "bool", label: "Delta rule (off = GLA)", def: true },
+      { k: "alpha", label: "Retention gate α", values: [0.5, 0.75, 0.9, 0.98], def: 0.9 },
+      { k: "beta", label: "Write rate β", values: [0.2, 0.5, 0.8, 1.0], def: 0.5 },
+    ],
+    build(P, ctx) {
+      const n = P.n;
+      const rows = tokRows(ctx, n);
+      const cols = tokCols(ctx, n);
+      // Normalize q and k as in GatedDeltaNet
+      const unit = (v) => {
+        const l = norm(v) || 1;
+        return scale(v, 1 / l);
+      };
+      const qn = rows.map((r) => unit(r.vec));
+      const kn = cols.map((c) => unit(c.vec));
+
+      // Compute effective causal influence of token j on query i under decay α (and delta erasure)
+      const eff = Array.from({ length: n }, () => new Array(n).fill(0));
+      for (let i = 0; i < n; i++) {
+        // Backward trace: how much of write j survives to query i?
+        for (let j = 0; j <= i; j++) {
+          let surv = P.beta * Math.pow(P.alpha, i - j);
+          if (P.delta) {
+            // Subsequent tokens with similar keys erase older memory at rate (1 - β (k_t·k_j)^2)
+            for (let t = j + 1; t <= i; t++) {
+              const sim = dot(kn[t], kn[j]);
+              surv *= Math.max(0, 1 - P.beta * sim * sim);
+            }
+          }
+          eff[i][j] = Math.max(0, dot(qn[i], kn[j])) * surv;
+        }
+      }
+      const p = matrix(ctx, {
+        title: P.delta ? "Effective Gated DeltaNet memory influence" : "Effective GLA exponential-decay influence",
+        sub: P.delta ? "α decays old memories; newer matching keys erase stale ones via β" : "pure α^(i−j) decay without delta erasure",
+        rows,
+        cols,
+        mode: "given",
+        allow: (i, j) =>
+          j > i
+            ? null
+            : {
+                cat: P.delta ? "kernel" : "memory",
+                w: eff[i][j],
+                tip: `Retention α^${i - j} = ${fmt(Math.pow(P.alpha, i - j), 3)}${P.delta ? " × delta survival" : ""}`,
+              },
+      });
+
+      // Live d×d associative state matrix S after token focus.r
+      const statePanel = {
+        kind: "custom",
+        title: `Fixed-size d × d state S (constant O(d²) memory)`,
+        cats: ["memory"],
+        render: (app) => {
+          const upto = Math.min(n - 1, (app.focus && app.focus.r) || n - 1);
+          let S = Array.from({ length: ctx.D }, () => new Array(ctx.D).fill(0));
+          for (let t = 0; t <= upto; t++) {
+            const kt = kn[t];
+            const vt = ctx.v[t];
+            const sDec = S.map((r) => r.map((x) => x * P.alpha));
+            const pred = Array.from({ length: ctx.D }, (_, c) => kt.reduce((acc, kv, r) => acc + kv * sDec[r][c], 0));
+            const deltaV = P.delta ? vt.map((x, c) => x - pred[c]) : vt;
+            S = sDec.map((row, r) => row.map((x, c) => x + P.beta * kt[r] * deltaV[c]));
+          }
+          const mx = Math.max(1e-6, ...S.flat().map(Math.abs));
+          const cs = 28;
+          const cells = [];
+          for (let r = 0; r < ctx.D; r++) {
+            for (let c = 0; c < ctx.D; c++) {
+              const val = S[r][c];
+              const op = 0.15 + 0.85 * Math.min(1, Math.abs(val) / mx);
+              cells.push(
+                `<rect class="${val >= 0 ? "c-kernel" : "c-bias"}" x="${10 + c * cs}" y="${10 + r * cs}" width="${cs - 2}" height="${cs - 2}" rx="3" fill-opacity="${op.toFixed(2)}"/>`,
+              );
+            }
+          }
+          const W = 20 + ctx.D * cs;
+          const el = document.createElement("div");
+          el.className = "av-svg";
+          el.innerHTML = `<svg viewBox="0 0 ${W} ${W}" width="${W}" role="img" aria-label="State matrix S">${cells.join("")}</svg><p class="av-hint">State S after reading tokens 0..${upto} (“${esc(ctx.words[upto])}”). Size never grows with sequence length!</p>`;
+          return el;
+        },
+      };
+      return {
+        panels: [p, statePanel],
+        legend: {
+          kernel: "Positive memory / DeltaNet weight",
+          memory: "GLA decayed memory weight",
+          bias: "Negative entry in state matrix S",
+        },
+      };
+    },
+    io: (P) => seqIO(P, { extraOut: [["state", "(b, h, d_k, d_v)", "fixed-size recurrent memory"]] }),
+    flow: (P) => [
+      { op: "Project Q, K, V and data-dependent gates α_t, β_t ∈ (0, 1)", shape: `(b, h, ${P.n}, d)`, note: "L2-normalise Q and K for bounded eigenvalues." },
+      { op: "Decay previous state: <b>S ← α_t · S</b>", shape: "(b, h, d_k, d_v)", note: "Forgets stale information selectively per head and token." },
+      { op: P.delta ? "Delta update: <b>S ← S + β_t · k_t (v_t − Sᵀk_t)ᵀ</b>" : "GLA update: <b>S ← S + β_t · k_t v_tᵀ</b>", shape: "(b, h, d_k, d_v)", note: P.delta ? "Predicts old value for k_t, subtracts it, and writes only the correction." : "Adds the new outer product directly." },
+      { op: "Readout <b>o_t = Sᵀ q_t</b>, head RMSNorm, SiLU output gate", shape: `(b, ${P.n}, dim)`, note: "Same constant cost whether at token 10 or token 1,000,000." },
+    ],
+    costFn: (n) => n * 64,
+    costNote: "Linear O(n · d²) time and constant O(d²) state memory.",
+    rustCode: rsnip(`
+let gdn = GatedDeltaNet::new(GatedDeltaConfig::new(512, 8, 64), vb.pp("gdn"))?;
+let mut state = gdn.new_cache(0)?; // constant O(d²) memory
+let y = gdn.forward_cached(&x, None, &mut state)?;
+`),
+  });
+
+  R({
+    id: "mmdit",
+    name: "MMDiT Joint Multimodal",
+    rust: "mmdit::MmDitAttention",
+    family: "frontier",
+    docs: "modules/frontier.md#mmdit-joint-multimodal-attention",
+    paper: "Esser et al. 2024 (Stable Diffusion 3 / Flux)",
+    causal: "no",
+    mask: true,
+    exact: "exact",
+    input: "two streams (text + image)",
+    cost: "O((n_t + n_i)²)",
+    tags: ["vision", "sets", "exact-result"],
+    summary:
+      "Text tokens and image patches each keep their <b>own</b> Q/K/V projections and QK-RMSNorms (plus <b>2D RoPE</b> on the image grid), then concatenate along the sequence axis for one joint bidirectional attention pass—so text and image update each other symmetrically.",
+    uses: [
+      "Text-to-image & video diffusion transformers (Stable Diffusion 3, Flux)",
+      "Any two-modality fusion where streams have different feature dimensions",
+    ],
+    features: [
+      "<b>Independent stream weights:</b> separate <code>a_to_qkv / a_to_out</code> and <code>b_to_qkv / b_to_out</code>",
+      "<b>2D axial RoPE:</b> encodes (row, col) coordinates on the image patches",
+      "<b>Per-stream padding masks:</b> masked text padding never leaks into image tokens",
+    ],
+    caveats: ["Quadratic in total tokens <code>(n_text + H·W)²</code>."],
+    params: [
+      { k: "nt", label: "Text tokens", values: [4, 6, 8], def: 6 },
+      { k: "gw", label: "Image grid side (G×G)", values: [2, 3, 4], def: 3 },
+      { k: "rope2d", type: "bool", label: "2D spatial RoPE on image", def: true },
+    ],
+    build(P, ctx) {
+      const nt = P.nt;
+      const ni = P.gw * P.gw;
+      const tRows = range(0, nt).map((i) => ({ label: `T:${ctx.words[i]}`, tok: i, vec: ctx.q[i] }));
+      const iRows = range(0, ni).map((idx) => {
+        const r = Math.floor(idx / P.gw);
+        const c = idx % P.gw;
+        return { label: `I(${r},${c})`, tok: nt + idx, vec: ctx.rand(300 + idx, 0.9), r, c };
+      });
+      const all = [...tRows, ...iRows];
+      const p = matrix(ctx, {
+        title: "4-quadrant joint attention: [Text, Image] × [Text, Image]",
+        sub: "top-left T→T · top-right T→I · bottom-left I→T · bottom-right I→I",
+        rows: all,
+        cols: all,
+        sepCols: [nt],
+        sepRows: [nt],
+        bands: [
+          { from: 0, to: nt, label: `text (${nt})` },
+          { from: nt, to: nt + ni, label: `image (${P.gw}×${P.gw})` },
+        ],
+        allow: (i, j) => {
+          let l = ctx.s(all[i].vec, all[j].vec);
+          const iImg = i >= nt;
+          const jImg = j >= nt;
+          if (iImg && jImg && P.rope2d) {
+            const dist = Math.hypot(all[i].r - all[j].r, all[i].c - all[j].c);
+            l -= 0.45 * dist;
+          }
+          if (!iImg && !jImg) return { cat: "exact", logit: l, tip: "Text self-attention (T → T)." };
+          if (iImg && jImg) return { cat: "window", logit: l, tip: "Image spatial self-attention (I → I, modulated by 2D RoPE)." };
+          return { cat: "summary", logit: l, tip: iImg ? "Image patch reading text prompt (I → T)." : "Text token reading image patch (T → I)." };
+        },
+      });
+      return {
+        panels: [p],
+        legend: {
+          exact: "Text → Text self-attention",
+          window: "Image → Image spatial attention (with 2D RoPE)",
+          summary: "Cross-modal attention (Text ↔ Image)",
+        },
+      };
+    },
+    io: (P) => ({
+      in: [
+        ["stream_a", `(b, ${P.nt}, dim_a)`, "text tokens"],
+        ["stream_b", `(b, ${P.gw * P.gw}, dim_b)`, `image patches (${P.gw}×${P.gw})`],
+      ],
+      out: [
+        ["out_a", `(b, ${P.nt}, dim_a)`, "updated text"],
+        ["out_b", `(b, ${P.gw * P.gw}, dim_b)`, "updated image patches"],
+      ],
+    }),
+    flow: (P) => [
+      { op: "Project text and image with separate Q/K/V weights + QK-RMSNorm", shape: `T: ${P.nt}, I: ${P.gw * P.gw}`, note: "Allows each modality to live in its own feature space." },
+      { op: "Apply 2D RoPE to image Q and K", shape: `(b, h, ${P.gw * P.gw}, d_h)`, note: "Encodes 2D (row, col) relative distances on the image grid." },
+      { op: "Concatenate along sequence axis and run joint SDPA", shape: `(b, h, ${P.nt + P.gw * P.gw}, ${P.nt + P.gw * P.gw})`, note: "One attention step does T→T, T→I, I→T, and I→I simultaneously." },
+      { op: "Split back into text and image; apply separate output projections", shape: "out_a, out_b", note: "Each stream returns to its own residual dimension." },
+    ],
+    costFn: (n) => n * n,
+    costNote: "Quadratic in total tokens n = n_text + n_image.",
+    rustCode: rsnip(`
+let mmdit = MmDitAttention::new(
+    MmDitConfig::new(512, 768, 8, 64).qk_norm(true).rotary_2d_dim(64),
+    vb.pp("mmdit"),
+)?;
+let (out_text, out_img) = mmdit.forward(&text, &image, None, None, Some((16, 16)))?;
+`),
+  });
+
+  R({
+    id: "flex",
+    name: "FlexAttention (BlockMask)",
+    rust: "flex::flex_attention",
+    family: "frontier",
+    docs: "modules/frontier.md#flexattention-blockmask-scoremod",
+    paper: "PyTorch FlexAttention (2024)",
+    causal: "yes",
+    mask: true,
+    exact: "restricted",
+    input: "sequence",
+    cost: "O(nnz tiles)",
+    tags: ["lm", "long", "serving", "exact-result"],
+    summary:
+      "Programmable block-sparse attention: describe <b>any</b> sparsity pattern as a <code>BlockMask</code> and <b>any</b> logit transform as a <code>ScoreMod</code> (ALiBi, softcap, custom). The tiled engine <b>completely skips Empty tiles</b>, runs <b>Full tiles unmasked</b>, and masks only Partial boundary tiles.",
+    uses: [
+      "Unified fast path for Causal, Sliding Window, Prefix-LM, Packed Document, and StreamingLLM masks",
+      "Custom research sparsity (BigBird, dilated, tree attention) without writing new kernels",
+    ],
+    features: [
+      "<b>Block skipping:</b> Empty tiles do zero GEMMs and zero memory reads",
+      "<b>Composable ScoreMods:</b> chain <code>AlibiMod</code> + <code>SoftcapMod</code> or write a custom closure",
+      "<b>Reusable masks:</b> precompute once per batch and reuse across every Transformer layer",
+    ],
+    caveats: ["Efficiency depends on block alignment—fine-grained random scatter has fewer Empty blocks than block-structured masks."],
+    params: [
+      N(16, [12, 16, 24]),
+      {
+        k: "pattern",
+        type: "select",
+        label: "BlockMask pattern",
+        def: "doc",
+        options: [
+          ["doc", "Packed multi-document causal"],
+          ["causal", "Causal"],
+          ["window", "Sliding window (w=4)"],
+          ["prefix", "Prefix-LM (prefix=6)"],
+          ["stream", "StreamingLLM (2 sinks + w=4)"],
+          ["dilated", "Dilated / strided"],
+        ],
+      },
+      { k: "bs", label: "Tile size", values: [2, 4, 8], def: 4 },
+      { k: "alibi", type: "bool", label: "AlibiMod", def: false },
+    ],
+    build(P, ctx) {
+      const n = P.n;
+      const rows = tokRows(ctx, n);
+      const cols = tokCols(ctx, n);
+      const docOf = (i) => (i < Math.floor(n * 0.35) ? 0 : i < Math.floor(n * 0.72) ? 1 : 2);
+      const allowPair = (i, j) => {
+        if (P.pattern === "causal") return j <= i;
+        if (P.pattern === "window") return j <= i && i - j <= 4;
+        if (P.pattern === "prefix") return j <= i || (i < 6 && j < 6);
+        if (P.pattern === "doc") return j <= i && docOf(i) === docOf(j);
+        if (P.pattern === "stream") return j <= i && (j < 2 || i - j <= 4);
+        if (P.pattern === "dilated") return j <= i && (i - j <= 2 || (i - j) % 4 === 0);
+        return true;
+      };
+      // Classify tiles (Empty / Full / Partial)
+      const nb = Math.ceil(n / P.bs);
+      let emptyB = 0;
+      let fullB = 0;
+      let partB = 0;
+      const tileKind = Array.from({ length: nb }, (_, qb) =>
+        Array.from({ length: nb }, (_, kb) => {
+          let ok = 0;
+          let tot = 0;
+          for (let r = qb * P.bs; r < Math.min(n, (qb + 1) * P.bs); r++) {
+            for (let c = kb * P.bs; c < Math.min(n, (kb + 1) * P.bs); c++) {
+              tot++;
+              if (allowPair(r, c)) ok++;
+            }
+          }
+          if (ok === 0) {
+            emptyB++;
+            return "empty";
+          }
+          if (ok === tot) {
+            fullB++;
+            return "full";
+          }
+          partB++;
+          return "partial";
+        }),
+      );
+      const p = matrix(ctx, {
+        title: "FlexAttention pattern (tile boundaries shown)",
+        sub: `${emptyB} Empty (skipped!) · ${fullB} Full (unmasked) · ${partB} Partial`,
+        rows,
+        cols,
+        sepCols: every(n, P.bs),
+        sepRows: every(n, P.bs),
+        allow: (i, j) => {
+          if (!allowPair(i, j)) return null;
+          let l = ctx.s(rows[i].vec, cols[j].vec);
+          if (P.alibi) l -= 0.3 * Math.abs(i - j);
+          const tk = tileKind[Math.floor(i / P.bs)][Math.floor(j / P.bs)];
+          if (P.pattern === "stream" && j < 2) return { cat: "special", logit: l, tip: "Pinned StreamingLLM sink token." };
+          return {
+            cat: tk === "full" ? "exact" : "window",
+            logit: l,
+            tip: tk === "full" ? "Inside a FULL tile (computed with zero mask overhead)." : "Inside a PARTIAL boundary tile (uses cached tile mask).",
+          };
+        },
+      });
+      const saved = ((emptyB / Math.max(1, nb * nb)) * 100).toFixed(0);
+      return {
+        panels: [p],
+        note: `Block sparsity: <b>${saved}% of tiles skipped completely</b> (${emptyB}/${nb * nb} Empty tiles do zero work).`,
+        legend: {
+          exact: "Full tile (all pairs valid — no mask check)",
+          window: "Partial tile (boundary mask applied)",
+          special: "StreamingLLM sink column",
+        },
+      };
+    },
+    io: (P) => seqIO(P, { extraIn: [["mask", `BlockMask (${P.n}×${P.n}, tile ${P.bs})`, "precomputed Empty/Full/Partial tiles"]] }),
+    flow: (P) => [
+      { op: "Precompute BlockMask tiles once per batch", shape: `${Math.ceil(P.n / P.bs)}×${Math.ceil(P.n / P.bs)} tiles`, note: "Classifies every tile as Empty, Full, or Partial." },
+      { op: "Skip every Empty tile completely", shape: "0 FLOPs", note: "Never even touches Q or K for masked-out regions." },
+      { op: "Apply ScoreMod on active tiles (e.g. AlibiMod, SoftcapMod)", shape: `(b, h, ${P.bs}, ${P.bs})`, note: "Modifies logits tile-by-tile before masking." },
+      { op: "Tiled online-softmax accumulation in F32", shape: `(b, h, ${P.n}, d_h)`, note: "Matches dense exact attention with O(nnz) work and O(n) memory." },
+    ],
+    costFn: (n, P) => (P.pattern === "window" || P.pattern === "stream" ? n * 8 : 0.5 * n * n),
+    costNote: "Skips Empty tiles completely—linear for local/streaming masks, 2× faster for causal, 3–10× faster for packed documents.",
+    rustCode: rsnip(`
+let mask = BlockMask::document_causal(&doc_ids, 64, 64)?;
+let mods = ChainMod(AlibiMod::new(8), SoftcapMod::new(50.0));
+let out = flex_attention(&q, &k, &v, &mask, &mods, &FlexOptions::default())?;
+`),
+  });
+
+  R({
+    id: "paged",
+    name: "PagedAttention (vLLM)",
+    rust: "paged::PagedKvPool + paged_attention",
+    family: "frontier",
+    docs: "serving.md#pagedattention-prefix-sharing",
+    paper: "Kwon et al. 2023 (vLLM)",
+    causal: "yes",
+    mask: false,
+    exact: "exact",
+    input: "batched requests + block pool",
+    cost: "O(n²), ~0% waste",
+    tags: ["lm", "serving", "exact-result"],
+    summary:
+      "Divides GPU KV-cache memory into fixed-size <b>physical blocks</b> (like OS virtual memory pages). Each request maps logical token positions through a <b>BlockTable</b>, eliminating contiguous pre-allocation waste and allowing <b>zero-copy Copy-on-Write prefix sharing</b> across requests.",
+    uses: [
+      "High-throughput continuous-batching LLM servers (vLLM, SGLang, TGI)",
+      "Sharing a long system prompt across dozens of concurrent users with 1× memory",
+    ],
+    features: [
+      "<b>Zero fragmentation:</b> only the last partial block of a request has unused slots",
+      "<b>Copy-on-Write (COW) prefix fork:</b> <code>pool.fork_sequence</code> increments ref counts on full prefix blocks without copying bytes",
+      "Supports GQA layouts, ALiBi, softcap, and chunked verification (<code>q_len >= 1</code>)",
+    ],
+    caveats: ["Gathering non-contiguous blocks adds an indirection lookup vs. contiguous KV tensors."],
+    params: [
+      { k: "bs", label: "Block size (slots/block)", values: [2, 4, 8], def: 4 },
+      { k: "fork", type: "bool", label: "Share system prompt (COW fork)", def: true },
+    ],
+    build(P) {
+      const bs = P.bs;
+      const numBlocks = 12;
+      // 3 concurrent requests: Req A (9 tokens), Req B (forked 6-tok prefix + 4 = 10), Req C (5 tokens)
+      const reqA = [0, 3, 7];
+      const reqB = P.fork ? [0, 5, 9] : [1, 4, 9];
+      const reqC = [2, 8];
+      const lens = [
+        { name: "Req A", len: 2 * bs + 1, blocks: reqA, cat: "exact" },
+        { name: "Req B", len: 2 * bs + 2, blocks: reqB, cat: "summary" },
+        { name: "Req C", len: bs + 1, blocks: reqC, cat: "window" },
+      ];
+      const owner = new Array(numBlocks).fill(null);
+      const refs = new Array(numBlocks).fill(0);
+      lens.forEach((rq) => {
+        rq.blocks.forEach((b) => {
+          refs[b]++;
+          owner[b] = owner[b] ? "shared" : rq;
+        });
+      });
+      const usedBlocks = refs.filter((r) => r > 0).length;
+      const totalTokens = lens.reduce((s, r) => s + r.len, 0);
+      const usedSlots = usedBlocks * bs;
+      const waste = (((usedSlots - totalTokens) / Math.max(1, usedSlots)) * 100).toFixed(0);
+
+      const poolPanel = {
+        kind: "custom",
+        title: `Physical KV block pool (${usedBlocks}/${numBlocks} blocks used, ~${waste}% tail slack)`,
+        cats: ["exact", "summary", "window", "special"],
+        render: () => {
+          const bw = 48;
+          const bh = 34;
+          const cols = 6;
+          const parts = [];
+          for (let b = 0; b < numBlocks; b++) {
+            const r = Math.floor(b / cols);
+            const c = b % cols;
+            const x = 8 + c * (bw + 8);
+            const y = 10 + r * (bh + 14);
+            const ow = owner[b];
+            const cls = !ow ? "av-empty" : ow === "shared" ? "c-special" : "c-" + ow.cat;
+            const label = !ow ? "free" : ow === "shared" ? `ref=${refs[b]}` : ow.name;
+            parts.push(`<rect class="${cls}" x="${x}" y="${y}" width="${bw}" height="${bh}" rx="5" fill-opacity="${ow ? 0.85 : 1}"/>`);
+            parts.push(`<text class="av-celltext${ow ? " av-celltext--on" : ""}" x="${x + bw / 2}" y="${y + 14}" text-anchor="middle">B${b}</text>`);
+            parts.push(`<text class="av-celltext${ow ? " av-celltext--on" : ""}" x="${x + bw / 2}" y="${y + 27}" text-anchor="middle">${label}</text>`);
+          }
+          const W = cols * (bw + 8) + 12;
+          const H = 2 * (bh + 14) + 12;
+          const tablesHtml = lens
+            .map((rq) => `<li><b>${rq.name}</b> (${rq.len} toks): BlockTable → <code>[${rq.blocks.map((b) => "B" + b).join(", ")}]</code></li>`)
+            .join("");
+          const el = document.createElement("div");
+          el.className = "av-svg";
+          el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" width="${W}" role="img" aria-label="Physical KV block pool">${parts.join("")}</svg><ul class="av-hint" style="margin:6px 0 0;padding-left:16px">${tablesHtml}</ul>`;
+          return el;
+        },
+      };
+      return {
+        panels: [poolPanel],
+        note: P.fork
+          ? "<b>Block B0 is shared zero-copy (ref=2)</b> between Req A and Req B! Toggle off COW fork to see the extra block needed without sharing."
+          : "Without prefix sharing, Req A and Req B allocate separate physical blocks for identical prompt tokens.",
+        legend: {
+          exact: "Block owned by Request A",
+          summary: "Block owned by Request B",
+          window: "Block owned by Request C",
+          special: "Shared prefix block (COW ref_count > 1)",
+        },
+      };
+    },
+    io: (P) => ({
+      in: [
+        ["q", "(num_seqs, heads, q_len, d_h)", "batched decode queries"],
+        ["pool", `(num_blocks, kvh, ${P.bs}, d_h)`, "shared physical KV block pool"],
+        ["tables", "&[&BlockTable]", "logical → physical block IDs per sequence"],
+      ],
+      out: [["y", "(num_seqs, heads, q_len, d_h)", "exact attention per sequence"]],
+    }),
+    flow: (P) => [
+      { op: "Allocate physical blocks on demand as tokens arrive", shape: `${P.bs} slots / block`, note: "No need to guess max_seq_len per request ahead of time." },
+      { op: "Fork shared prompts via reference counts (COW)", shape: "0 bytes copied", note: "Full prefix blocks are shared until a request modifies a block." },
+      { op: "Gather each sequence's active blocks via its BlockTable", shape: "(1, kvh, ctx_len, d_h)", note: "Reads only real tokens—zero padding." },
+      { op: "Run exact attention per sequence and batch outputs", shape: "(num_seqs, h, q_len, d_h)", note: "Matches contiguous attention bit-for-bit." },
+    ],
+    costFn: (n) => n * n,
+    costNote: "Exact attention math; cuts serving KV-cache waste from 60–80% down to <4%.",
+    rustCode: rsnip(`
+let mut pool = PagedKvPool::new(128, 8, 16, 64, DType::BF16, &dev)?;
+let mut t0 = BlockTable::new();
+pool.append(&mut t0, &k_prompt, &v_prompt)?;
+let mut t1 = pool.fork_sequence(&t0)?; // zero-copy COW prefix share
+let out = paged_attention(&q, &pool, &[&t0, &t1], &PagedAttentionOptions { causal: true, ..Default::default() })?;
+`),
+    thumbSvg:
+      '<svg viewBox="0 0 64 64" width="64" height="64"><rect class="c-special" x="4" y="8" width="16" height="18" rx="3"/><rect class="c-exact" x="24" y="8" width="16" height="18" rx="3"/><rect class="c-summary" x="44" y="8" width="16" height="18" rx="3"/><rect class="c-window" x="4" y="34" width="16" height="18" rx="3"/><rect class="av-empty" x="24" y="34" width="16" height="18" rx="3"/><rect class="c-exact" x="44" y="34" width="16" height="18" rx="3"/></svg>',
+  });
+
+  R({
+    id: "varlen",
+    name: "Varlen Packed Sequences",
+    rust: "varlen::varlen_scaled_dot_product_attention",
+    family: "frontier",
+    docs: "serving.md#variable-length-packed-sequences-varlen",
+    paper: "FlashAttention Varlen (Dao et al. 2023)",
+    causal: "yes",
+    mask: true,
+    exact: "exact",
+    input: "packed (total_tokens, h, d)",
+    cost: "O(Σ n_i²)",
+    tags: ["lm", "serving", "exact-result"],
+    summary:
+      "Packs variable-length sequences back-to-back into one unpadded tensor indexed by <code>cu_seqlens = [0, l₀, l₀+l₁, …]</code>. Eliminates all wasted padding FLOPs and guarantees <b>strict zero cross-document leakage</b>.",
+    uses: [
+      "Training batches packed with multiple documents per sequence",
+      "Continuous-batching prefill with mixed prompt lengths (dispatches to CUDA <code>flash_attn_varlen</code>)",
+    ],
+    features: [
+      "<b>Zero padding waste:</b> work is <code>Σ l_i²</code> instead of <code>B · max(l)²</code>",
+      "<b>Zero leakage:</b> each document only attends inside its own diagonal block",
+      "Includes <code>pack_sequences</code> / <code>unpack_sequences</code> helpers for right-padded batches",
+    ],
+    caveats: ["Requires cumulative offset arrays <code>cu_seqlens_q</code> and <code>cu_seqlens_k</code>."],
+    params: [
+      CAUSAL(true),
+      { k: "skew", type: "select", label: "Batch lengths", def: "skew", options: [["skew", "Skewed: [9, 3, 2, 2]"], ["even", "Balanced: [5, 4, 4, 3]"]] },
+    ],
+    build(P, ctx) {
+      const lens = P.skew === "skew" ? [9, 3, 2, 2] : [5, 4, 4, 3];
+      const maxL = Math.max(...lens);
+      const total = lens.reduce((a, b) => a + b, 0);
+      const cu = [0];
+      lens.forEach((l) => cu.push(cu[cu.length - 1] + l));
+      const docOf = (idx) => {
+        for (let s = 0; s < lens.length; s++) if (idx >= cu[s] && idx < cu[s + 1]) return s;
+        return 0;
+      };
+      const rows = tokRows(ctx, total);
+      const cols = tokCols(ctx, total);
+      const cats = ["exact", "summary", "window", "routed"];
+      const packed = matrix(ctx, {
+        title: `Packed varlen: cu_seqlens = [${cu.join(", ")}]`,
+        sub: `${lens.reduce((s, l) => s + l * l, 0)} pairs vs ${lens.length * maxL * maxL} padded (${((lens.length * maxL * maxL) / lens.reduce((s, l) => s + l * l, 0)).toFixed(1)}× less work!)`,
+        rows,
+        cols,
+        sepCols: cu.slice(1, -1),
+        sepRows: cu.slice(1, -1),
+        bands: lens.map((l, s) => ({ from: cu[s], to: cu[s + 1], label: `doc ${s} (${l})` })),
+        allow: (i, j) => {
+          const di = docOf(i);
+          if (di !== docOf(j)) return null;
+          if (P.causal && j > i) return null;
+          return {
+            cat: cats[di % cats.length],
+            tip: `Document ${di} isolated block (zero leakage to other docs).`,
+          };
+        },
+      });
+      return {
+        panels: [packed],
+        legend: {
+          exact: "Document 0",
+          summary: "Document 1",
+          window: "Document 2",
+          routed: "Document 3",
+        },
+      };
+    },
+    io: (P) => ({
+      in: [
+        ["q, k, v", "(total_tokens, h, d_h)", "packed unpadded tokens"],
+        ["cu_seqlens", "&[usize]", "cumulative lengths [0, l₀, l₀+l₁, …]"],
+      ],
+      out: [["y", "(total_tokens, h, d_h)", "packed outputs (use unpack_sequences if needed)"]],
+    }),
+    flow: () => [
+      { op: "Pack right-padded sequences (or receive ragged tokens directly)", shape: "(total_tokens, h, d_h)", note: "Drops all padding slots before any matmul." },
+      { op: "Slice each document [cu[s] .. cu[s+1]] independently", shape: "(l_s, h, d_h)", note: "On CUDA with --features flash-attn, runs fused flash_attn_varlen." },
+      { op: "Compute exact attention per document (GQA, ALiBi, softcap, window)", shape: "(l_s, h, d_h)", note: "Strictly isolates documents along the block diagonal." },
+      { op: "Concatenate outputs back to (total_tokens, h, d_h)", shape: "(total_tokens, h, d_h)", note: "Call unpack_sequences to restore padded batch shape if needed." },
+    ],
+    costFn: (n) => 0.35 * n * n,
+    costNote: "Saves 2–5× compute whenever batch sequence lengths are skewed.",
+    rustCode: rsnip(`
+let (q_pack, cu_q) = pack_sequences(&q_pad, &mask)?;
+let out_pack = varlen_scaled_dot_product_attention(
+    &q_pack, &k_pack, &v_pack, &cu_q, &cu_k,
+    &VarlenOptions { causal: true, kv_repeat_layout: KvRepeatLayout::Contiguous, ..Default::default() },
+)?;
+let out_pad = unpack_sequences(&out_pack, &cu_q, max_len)?;
+`),
+  });
+
+  R({
+    id: "flash_decoding",
+    name: "FlashDecoding & INT8 KV",
+    rust: "backend::flash_decoding_attention + QuantizedKvCache",
+    family: "frontier",
+    docs: "serving.md#hardware-backends-dispatch",
+    paper: "Dao et al. 2023 (Flash-Decoding)",
+    causal: "yes",
+    mask: true,
+    exact: "exact",
+    input: "1 decode query × long KV cache",
+    cost: "O(n / S) parallel latency",
+    tags: ["lm", "long", "serving", "exact-result"],
+    summary:
+      "During single-token autoregressive decode (<code>q_len = 1</code>), standard attention has too little work to saturate cores or GPU SMs. <b>FlashDecoding</b> splits the KV cache into <code>S</code> parallel chunks, computes local <code>(o_s, m_s, l_s)</code> concurrently, and merges them via an <b>exact log-sum-exp reduction</b>—pairable with <code>QuantizedKvCache</code> (INT8, 4× less RAM).",
+    uses: [
+      "Low-latency batch=1 / long-context LLM generation (auto-enabled by <code>AttentionBackend::Auto</code> when <code>q_len ≤ 4</code> and <code>kv_len ≥ 1024</code>)",
+      "Fitting 4× longer contexts into RAM with symmetric per-token INT8 KV quantization",
+    ],
+    features: [
+      "<b>Parallel split-K:</b> fans out across CPU threads (or Metal 2-pass SDPA) over the KV axis",
+      "<b>Exact reduction:</b> log-sum-exp rescaling matches unsplit softmax attention to ~1e-6",
+      "<b>INT8 QuantizedKvCache:</b> stores offset-127 <code>U8</code> payloads + <code>F32</code> per-token scales",
+    ],
+    caveats: ["Only helps when <code>q_len</code> is small and <code>kv_len</code> is long; prefill uses standard/FlashAttention tiling."],
+    params: [
+      { k: "kvlen", label: "Cached KV length", values: [12, 16, 24], def: 16 },
+      { k: "splits", label: "Parallel splits S", values: [2, 4, 8], def: 4 },
+    ],
+    build(P, ctx) {
+      const j = P.kvlen;
+      const S = Math.min(P.splits, j);
+      const chunk = Math.ceil(j / S);
+      const qRow = [{ label: `decode q`, tok: j - 1, vec: ctx.q[j - 1] }];
+      const cols = tokCols(ctx, j);
+      const splitCats = ["exact", "window", "summary", "routed"];
+      const p = matrix(ctx, {
+        title: `Single decode query split across ${S} parallel KV chunks`,
+        sub: `each worker processes ~${chunk} cached tokens independently, then merges via log-sum-exp`,
+        rows: qRow,
+        cols,
+        sepCols: every(j, chunk),
+        bands: range(0, S)
+          .map((s) => ({ from: s * chunk, to: Math.min(j, (s + 1) * chunk), label: `split ${s + 1}` }))
+          .filter((b) => b.from < j),
+        allow: (i, c) => {
+          const s = Math.floor(c / chunk);
+          return {
+            cat: splitCats[s % splitCats.length],
+            tip: `Processed on worker ${s + 1} (local max m_${s + 1}, sum l_${s + 1}, partial out o_${s + 1}), then log-sum-exp merged.`,
+          };
+        },
+      });
+      const kvBar = {
+        kind: "custom",
+        title: "INT8 QuantizedKvCache memory footprint",
+        cats: ["exact", "memory"],
+        render: () => {
+          const el = document.createElement("div");
+          el.className = "av-svg";
+          el.innerHTML = `<svg viewBox="0 0 320 92" width="320" role="img" aria-label="INT8 KV cache savings">
+            <text class="av-axis" x="8" y="16">F32 KvCache (4 bytes / value)</text>
+            <rect class="c-exact" x="8" y="22" width="260" height="18" rx="4" fill-opacity="0.8"/>
+            <text class="av-axis" x="8" y="58">INT8 QuantizedKvCache (1 byte + F32 scale ≈ 3.8× smaller)</text>
+            <rect class="c-memory" x="8" y="64" width="68" height="18" rx="4" fill-opacity="0.9"/>
+          </svg>`;
+          return el;
+        },
+      };
+      return {
+        panels: [p, kvBar],
+        legend: {
+          exact: "Split 1 / F32 KV baseline",
+          window: "Split 2",
+          summary: "Split 3",
+          routed: "Split 4",
+          memory: "INT8 quantized KV storage",
+        },
+      };
+    },
+    io: (P) => ({
+      in: [
+        ["q", "(b, h, 1, d_h)", "single decode query token"],
+        ["k, v", `(b, kvh, ${P.kvlen}, d_h)`, "long KV cache"],
+      ],
+      out: [["y", "(b, h, 1, d_h)", "exact log-sum-exp merged output"]],
+    }),
+    flow: (P) => [
+      { op: `Partition KV cache into ${P.splits} chunks`, shape: `${P.splits} × (b, h, n/${P.splits}, d_h)`, note: "Unlocks parallel cores/SMs even at batch size 1." },
+      { op: "Compute local (o_s, m_s, l_s) in parallel (F32 accumulation)", shape: "per split", note: "Each worker runs exact online softmax on its slice." },
+      { op: "Global log-sum-exp reduction across splits", shape: "(b, h, 1, d_h)", note: "O = (Σ exp(m_s − m_max)·o_s) / (Σ exp(m_s − m_max)·l_s)." },
+    ],
+    costFn: (n, P) => n / Math.max(1, P.splits),
+    costNote: "Critical-path decode latency scales down linearly with parallel split count S.",
+    rustCode: rsnip(`
+let attn = Attention::new(
+    AttentionConfig::huggingface(512, 8, 64)
+        .kv_heads(2)
+        .backend(AttentionBackend::FlashDecoding { num_splits: 0 }), // auto splits
+    vb.pp("attn"),
+)?;
+let mut qcache = QuantizedKvCache::new(4096); // ~4x smaller INT8 KV cache
+let y = attn.forward_cached_quantized(&x_tok, None, &mut qcache)?;
+`),
+  });
+
+  R({
+    id: "hybrid_swa_nope",
+    name: "Hybrid SWA + Global NoPE (Amazon Ergo)",
+    rust: "mha::Attention (SlidingWindowCache + NoPE global)",
+    family: "frontier",
+    docs: "serving.md#incremental-kv-caching-cachedattention",
+    paper: "Amazon FMR 2026 (Ergo 1.1T) · Meta 2025 (iRoPE)",
+    causal: "yes",
+    mask: true,
+    exact: "restricted",
+    input: "sequence (1M+ long context)",
+    cost: "O(n·W) local + O(n²/4) global",
+    tags: ["lm", "long", "serving"],
+    summary:
+      "Interleaves <b>local Sliding-Window Attention with RoPE</b> (e.g., <b>3 of every 4 layers</b> at <code>W = 512</code> in <b>Amazon Ergo 1.1T</b>) with <b>full Global Attention using NoPE</b> (no positional embeddings) on every 4th layer, paired with <b>8:1 GQA</b> and <b>QK-Norm</b>. Local layers cap KV cache at a fixed ring buffer while NoPE global layers extrapolate cleanly to <b>1M-token contexts</b> without RoPE frequency degradation.",
+    uses: [
+      "1M-token agentic coding & repository reasoning (<b>Amazon Ergo 1.1T / 55B active MoE</b>: 48 local SWA layers + 16 global NoPE layers)",
+      "Cutting KV cache VRAM by <b>~75%–83%</b> vs. all-global GQA while keeping full-document recall (also used in Gemma 3 5:1 and Llama 4 iRoPE)",
+    ],
+    features: [
+      "<b>3:1 Hybrid Rhythm (Ergo):</b> 48 local SWA layers (<code>W = 512</code>, RoPE <code>θ = 1M</code>) + 16 global NoPE layers (<code>global_attention_every_n_layers = 4</code>)",
+      "<b>Per-head QK-Norm + 8:1 GQA:</b> 64 query heads share 8 KV heads (<code>d_head = 128</code>, <code>hidden_size = 8192</code>)",
+      "<b>NoPE Global Layers:</b> dropping positional embeddings on global layers eliminates long-distance RoPE decay across 1M-token prompts",
+      "<b>Squared-ReLU MoE backbone:</b> 1 dense first block + 63 MoE blocks (256 experts, top-8 + 1 shared)",
+    ],
+    caveats: [
+      "Global NoPE layers still grow linearly in KV memory with sequence length, though only 1/4 (or 1/6) of layers incur that cost.",
+      "Local SWA layers rely on <code>SlidingWindowCache</code> ring buffers to drop evicted tokens from HBM.",
+    ],
+    params: [
+      N(16, [12, 16, 20]),
+      { k: "W", label: "Local window W", values: [3, 4, 6, 8], def: 4 },
+      { k: "ratio", label: "Local : Global ratio", values: ["3:1", "5:1", "1:1"], def: "3:1" },
+    ],
+    build(P, ctx) {
+      const n = P.n;
+      const W = P.W;
+      const locCount = P.ratio === "5:1" ? 5 : P.ratio === "1:1" ? 1 : 3;
+      const period = locCount + 1;
+      const kvSavedPct = Math.round((locCount / period) * 100);
+      const modelTag = P.ratio === "5:1" ? "Gemma 3 style" : P.ratio === "1:1" ? "Gemma 2 / gpt-oss style" : "Amazon Ergo 1.1T style";
+
+      const pLocal = matrix(ctx, {
+        title: `Local layers (${locCount} of ${period}): Sliding Window (W=${W}) + RoPE`,
+        sub: `capped O(W) KV ring buffer · QK-Norm + 8:1 GQA`,
+        rows: tokRows(ctx, n),
+        cols: tokCols(ctx, n),
+        allow: (i, j) => {
+          if (j > i) return null;
+          if (i - j >= W) return null;
+          return {
+            cat: "window",
+            tip: `Within local window W=${W} (RoPE applied, distance ${i - j}). Older keys evicted from SlidingWindowCache.`,
+          };
+        },
+      });
+
+      const pGlobal = matrix(ctx, {
+        title: `Global layer (every ${period}${period === 2 ? "nd" : period === 4 ? "th" : "th"}): Full Causal + NoPE`,
+        sub: `no positional encoding (NoPE) → crisp 1M-token long-range recall`,
+        rows: tokRows(ctx, n),
+        cols: tokCols(ctx, n),
+        allow: (i, j) => {
+          if (j > i) return null;
+          const isFar = i - j >= W;
+          return {
+            cat: isFar ? "memory" : "exact",
+            tip: isFar
+              ? `Long-range global link (distance ${i - j}) with NoPE — zero RoPE distance decay.`
+              : `Global causal attention (local neighborhood, NoPE).`,
+          };
+        },
+      });
+
+      const stackDiagram = {
+        kind: "custom",
+        title: `Hybrid layer stack (${P.ratio} — ${modelTag}) & KV cache savings`,
+        cats: ["window", "memory"],
+        render: () => {
+          const el = document.createElement("div");
+          el.className = "av-svg";
+          const totalBoxes = period * 2;
+          const boxW = Math.floor(296 / totalBoxes) - 3;
+          let boxes = "";
+          for (let i = 0; i < totalBoxes; i++) {
+            const isGlobal = (i + 1) % period === 0;
+            const x = 12 + i * (boxW + 3);
+            boxes += `<rect class="${isGlobal ? "c-memory" : "c-window"}" x="${x}" y="22" width="${boxW}" height="24" rx="4" fill-opacity="${isGlobal ? 0.92 : 0.78}"/>`;
+            boxes += `<text class="av-axis" x="${x + boxW / 2}" y="38" text-anchor="middle" style="fill:#fff;font-weight:700;font-size:9px">${isGlobal ? "G" : "L"}</text>`;
+          }
+          const kvW = Math.round(250 * (1 / period));
+          el.innerHTML = `<svg viewBox="0 0 320 112" width="320" role="img" aria-label="Hybrid SWA and Global NoPE layer schedule">
+            <text class="av-axis" x="12" y="14">Repeating block pattern: L = Local SWA+RoPE · G = Global NoPE</text>
+            ${boxes}
+            <text class="av-axis" x="12" y="66">Long-context KV cache vs. all-global GQA (~${kvSavedPct}% smaller!)</text>
+            <rect class="c-exact" x="12" y="72" width="250" height="11" rx="3" fill-opacity="0.25"/>
+            <rect class="c-memory" x="12" y="72" width="${kvW}" height="11" rx="3" fill-opacity="0.9"/>
+            <rect class="c-window" x="${12 + kvW + 2}" y="72" width="12" height="11" rx="3" fill-opacity="0.85"/>
+            <text class="av-axis" x="12" y="99">Global NoPE KV (1/${period} layers) + tiny fixed SWA ring buffer (${locCount}/${period} layers)</text>
+          </svg>`;
+          return el;
+        },
+      };
+
+      return {
+        panels: [pLocal, pGlobal, stackDiagram],
+        legend: {
+          window: `Local SWA + RoPE (${locCount}/${period} layers, fixed O(W) KV)`,
+          exact: "Global NoPE layer (local range)",
+          memory: `Global NoPE layer (long-range recall, 1/${period} layers)`,
+        },
+      };
+    },
+    io: (P) => ({
+      in: [["x", `(b, ${P.n}, dim)`, "hidden states (e.g. dim=8192 in Ergo)"]],
+      out: [["y", `(b, ${P.n}, dim)`, "same shape; 48L SWA + 16L Global NoPE stack"]],
+    }),
+    flow: (P) => {
+      const locCount = P.ratio === "5:1" ? 5 : P.ratio === "1:1" ? 1 : 3;
+      return [
+        { op: "Project Q (64 heads) and K, V (8 KV heads — 8:1 GQA)", shape: `(b, 64, ${P.n}, 128) & (b, 8, ${P.n}, 128)`, note: "Apply per-head QK-Norm to Q and K for training stability." },
+        { op: `Local layers (${locCount} of ${locCount + 1}): RoPE (θ=1M) + Sliding Window W`, shape: `KV ring buffer ≤ W (512 in Ergo)`, note: "Capped memory; evicts older tokens via SlidingWindowCache." },
+        { op: `Global layer (every ${locCount + 1}th): NoPE + Full Causal Attention`, shape: `(b, 64, ${P.n}, ${P.n})`, note: "No positional encoding lets attention extrapolate smoothly to 1M tokens." },
+        { op: "Feed-forward (1 dense first block, then 256-expert top-8+1 squared-ReLU MoE)", shape: `(b, ${P.n}, dim)`, note: "55B active / 1.1T total parameters in Amazon Ergo." },
+      ];
+    },
+    costFn: (n, P) => {
+      const loc = P.ratio === "5:1" ? 5 : P.ratio === "1:1" ? 1 : 3;
+      const period = loc + 1;
+      return (loc * n * Math.min(n, 512) + n * n) / period;
+    },
+    costNote: "Averages local O(n·512) SWA layers with 1/4 (or 1/6) global NoPE layers.",
+    rustCode: rsnip(`
+// Amazon Ergo 1.1T (64 layers: 48 Local SWA+RoPE + 16 Global NoPE, 8:1 GQA + QK-Norm)
+// Local layer (3 of every 4 layers): W = 512 sliding window + RoPE θ = 1,000,000
+let local_attn = Attention::new(
+    AttentionConfig::huggingface(8192, 64, 128)
+        .kv_heads(8)
+        .rotary_theta(1_000_000.0)
+        .qk_norm(true),
+    vb.pp("local_attn"),
+)?;
+let mut swa_cache = SlidingWindowCache::new(512)?;
+let y_local = local_attn.forward_cached_sliding(&x, None, &mut swa_cache)?;
+
+// Global layer (every 4th layer): full causal attention with NoPE (rotary = false)
+let global_attn = Attention::new(
+    AttentionConfig::huggingface(8192, 64, 128)
+        .kv_heads(8)
+        .rotary(false)
+        .qk_norm(true),
+    vb.pp("global_attn"),
+)?;
+let mut global_cache = global_attn.new_cache(8192)?;
+let y_global = global_attn.forward_cached(&x, None, &mut global_cache)?;
+`),
+  });
 })();
