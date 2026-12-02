@@ -44,7 +44,9 @@ let y = attn.forward(&x, None)?; // (2, 128, 512)
 | add the crate and run a first module | [Getting started](getting-started.md) |
 | understand shapes, masks, causality and naming | [Concepts](concepts.md) |
 | pick a mechanism | the [Modules](modules/mha.md) pages |
+| train in PyTorch and serve from Rust | [From PyTorch to Rust](bridge.md) |
 | load a PyTorch checkpoint | [Checkpoints](checkpoints.md) |
+| compare speed with PyTorch | [Benchmarks](benchmarks.md) |
 | see where behaviour differs from PyTorch | [Differences from PyTorch](deviations.md) |
 | port a new mechanism | [Contributing](contributing.md) |
 | browse every type and function | the [API reference](api.md) |

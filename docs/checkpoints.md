@@ -1,5 +1,11 @@
 # Loading PyTorch checkpoints
 
+!!! tip "Training a new model?"
+
+    If you're training the model yourself, [From PyTorch to Rust](bridge.md) is simpler. Its bundles
+    carry the config with the weights, and `build_self_attention` rebuilds each layer from them. This
+    page is for existing lucidrains checkpoints.
+
 Parameter names and shapes match the `state_dict` of the lucidrains module each port follows. To
 load a trained PyTorch module, save its `state_dict` and build the Rust module with the same
 configuration from a `VarBuilder` over that file.

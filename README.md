@@ -157,9 +157,40 @@ These match PyTorch exactly, including properties of the original designs worth 
   local-attention only masks them when a key mask is passed.
 <!-- --8<-- [end:deviations] -->
 
+## From PyTorch to Rust
+
+Layers trained in PyTorch can be served from Rust. `python/attention_rs_bridge` builds each lucidrains
+layer with the same `forward(x, mask)` contract as the Rust `SelfAttention`, and `save_bundle` writes
+the weights and the layer config to one safetensors file. On the Rust side,
+`attention_rs::bundle::Bundle::load` reads it and `build_self_attention` rebuilds the layer:
+
+```python
+import attention_rs_bridge as bridge
+cfg = dict(module="mha", dim=256, heads=8, dim_head=32, causal=True, rotary_dim=16)
+layer = bridge.SelfAttention(cfg)          # the lucidrains module: train it as usual
+bridge.save_bundle("attn.safetensors", layer, cfg)
+```
+
+```rust
+let bundle = attention_rs::bundle::Bundle::load("attn.safetensors", &Device::Cpu)?;
+let layer = bundle.self_attention()?;     // Box<dyn SelfAttention + Send + Sync>
+```
+
+[examples/char_lm/](examples/char_lm/) trains a small language model in PyTorch, then checks,
+generates with and serves it from Rust over HTTP. All 23 sequence modules are tested end to end, from
+`save_bundle` through `Bundle::load` (`tests/bridge.rs`). See the
+[bridge guide](https://anas-rz.github.io/attention-rs/bridge/).
+
+**Benchmarks** compare Rust and PyTorch on the same weights and inputs, with the outputs checked to
+match first ([bench/RESULTS.md](bench/RESULTS.md); run `bench/bench.py`). On a laptop CPU, PyTorch
+(eager mode, MKL) is faster for nearly every layer. Exact attention and the small example model run
+at 0.8–1× PyTorch's speed, efficient-attention layers at 0.3–0.8×, and causal linear attention at
+0.1–0.4×. The [benchmarks page](https://anas-rz.github.io/attention-rs/benchmarks/) explains why.
+
 ## Tests
 
-`cargo test` runs two suites.
+`cargo test` runs three suites: parity with PyTorch, the PyTorch → Rust bundle round trip
+(`tests/bridge.rs`, which uses the same fixtures) and property tests.
 
 **Parity with PyTorch** ([tests/parity.rs](tests/parity.rs)): 124 fixtures generated from the
 lucidrains packages. Each one loads the PyTorch weights into the Rust module, runs the same inputs,

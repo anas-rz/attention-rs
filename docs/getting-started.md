@@ -11,8 +11,10 @@ candle-core = "0.11.1"
 candle-nn = "0.11.1"
 ```
 
-The crate uses the Rust 2024 edition, so it needs Rust 1.85 or newer. It has no dependencies
-beyond candle.
+The crate uses the Rust 2024 edition, so it needs Rust 1.85 or newer. Besides candle, it depends
+only on `serde_json` and `safetensors`, for the default `bundle` feature, which loads layers trained
+in PyTorch ([From PyTorch to Rust](bridge.md)). To build without them, use
+`default-features = false`.
 
 ## A first module
 

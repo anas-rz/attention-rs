@@ -12,8 +12,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use attention_rs::mha::RelPosBias;
-use attention_rs::performer::Stabilizer;
+use attention_rs::bundle;
 use attention_rs::prelude::*;
 use candle_core::{DType, Device, Result, Tensor};
 use candle_nn::VarBuilder;
@@ -98,55 +97,6 @@ impl Fixture {
     }
 }
 
-/// Map the fixture's extra x-transformers kwargs (`xt`) onto `AttentionConfig`.
-/// Unknown keys panic, so a case can never silently test less than it claims.
-fn apply_xt_options(mut cfg: AttentionConfig, fx: &Fixture) -> AttentionConfig {
-    let Some(xt) = fx.cfg.get("xt").and_then(Value::as_object) else {
-        return cfg;
-    };
-    let as_bool = |v: &Value| v.as_bool().expect("bool");
-    let as_usize = |v: &Value| v.as_u64().expect("int") as usize;
-    let as_f64 = |v: &Value| v.as_f64().expect("number");
-    for (key, v) in xt {
-        cfg = match key.as_str() {
-            "qk_norm" => cfg.qk_norm(as_bool(v)),
-            "qk_norm_groups" => cfg.qk_norm_groups(as_usize(v)),
-            "qk_norm_scale" => cfg.qk_norm_scale(as_f64(v)),
-            "qk_norm_dim_scale" => cfg.qk_norm_dim_scale(as_bool(v)),
-            "num_mem_kv" => cfg.num_mem_kv(as_usize(v)),
-            "add_zero_kv" => cfg.add_zero_kv(as_bool(v)),
-            "pre_talking_heads" => cfg.pre_talking_heads(as_bool(v)),
-            "post_talking_heads" => cfg.post_talking_heads(as_bool(v)),
-            "sparse_topk" => cfg.sparse_topk(as_usize(v)),
-            // x-transformers splits this into a flag and a value; the flag alone means 50.
-            "softclamp_logits" => {
-                let value = xt.get("logit_softclamp_value").map(as_f64).unwrap_or(50.0);
-                if as_bool(v) {
-                    cfg.logit_softclamp(value)
-                } else {
-                    cfg
-                }
-            }
-            "logit_softclamp_value" => cfg,
-            "head_scale" => cfg.head_scale(as_bool(v)),
-            "gate_values" => cfg.gate_values(as_bool(v)),
-            "output_gate" => cfg.output_gate(as_bool(v)),
-            "head_learned_sink" => cfg.head_learned_sink(as_bool(v)),
-            // Like softclamp: a flag plus a dimension.
-            "use_latent_q" if as_bool(v) => {
-                cfg.latent_q(as_usize(xt.get("dim_latent_q").expect("dim_latent_q")))
-            }
-            "use_latent_kv" if as_bool(v) => {
-                cfg.latent_kv(as_usize(xt.get("dim_latent_kv").expect("dim_latent_kv")))
-            }
-            "use_latent_q" | "use_latent_kv" | "dim_latent_q" | "dim_latent_kv" => cfg,
-            "latent_rope_subheads" => cfg.latent_rope_subheads(as_usize(v)),
-            other => panic!("x-transformers option `{other}` is not mapped in tests/parity.rs"),
-        };
-    }
-    cfg
-}
-
 /// Build the Rust counterpart of the fixture's PyTorch module and run it.
 /// Build the module and return its output(s): modules such as ISAB or bidirectional cross-attention
 /// return a second tensor, compared against the fixture's `output2`.
@@ -211,6 +161,7 @@ fn run_multi(fx: &Fixture) -> Result<Vec<Tensor>> {
                 vb,
             )?;
             let (out, gathered) = attn.forward_with_agents(x, fx.get("mask"), None)?;
+            assert_bundle_layer_matches(fx, &out)?;
             Ok(vec![out, gathered])
         }
         "infini" => {
@@ -224,6 +175,7 @@ fn run_multi(fx: &Fixture) -> Result<Vec<Tensor>> {
             )?;
             let (out, mem) = attn.forward_segments(x, fx.usize("segment_len"), None)?;
             let mem = mem.expect("at least one segment");
+            assert_bundle_layer_matches(fx, &out)?;
             Ok(vec![out, mem.kv, mem.norm])
         }
         "block_recurrent" => {
@@ -238,6 +190,7 @@ fn run_multi(fx: &Fixture) -> Result<Vec<Tensor>> {
             cfg.xpos_scale_base = fx.usize("xpos_scale_base") as f64;
             let attn = BlockRecurrentAttention::new(cfg, vb)?;
             let (out, mem, states) = attn.forward_blocks(x, None, None)?;
+            assert_bundle_layer_matches(fx, &out)?;
             let mut outs = vec![out, mem.expect("at least one full block")];
             outs.extend(states);
             Ok(outs)
@@ -343,278 +296,84 @@ fn run_multi(fx: &Fixture) -> Result<Vec<Tensor>> {
     }
 }
 
-fn flash_norm(fx: &Fixture) -> FlashNorm {
-    match fx.cfg["norm"].as_str().expect("norm") {
-        "layer" => FlashNorm::LayerNorm,
-        "scale" => FlashNorm::ScaleNorm,
-        other => panic!("unknown norm {other}"),
-    }
-}
-
+/// Single-output modules. Sequence layers are built by the library's bundle loader, the same code
+/// that loads layers trained in PyTorch, so these cases test it too. The rest (cross-attention,
+/// N-D inputs, recorded LSH rotations) use the typed APIs.
 fn run_one(fx: &Fixture) -> Result<Tensor> {
     let vb = fx.var_builder();
-    let (dim, heads) = (fx.usize("dim"), fx.usize("heads"));
-    let dim_head = fx.opt_usize("dim_head").unwrap_or(dim / heads);
-    let causal = fx.bool("causal");
     let x = fx.get("x").expect("x");
     let mask = fx.get("mask");
-
-    let module = fx.cfg["module"].as_str().expect("module");
-    let m: Box<dyn SelfAttention> = match module {
-        "mha" => {
-            let mut cfg = AttentionConfig::new(dim, heads, dim_head).causal(causal);
-            if let Some(kv) = fx.opt_usize("kv_heads") {
-                cfg = cfg.kv_heads(kv);
-            }
-            if let Some(r) = fx.opt_usize("rotary_dim") {
-                cfg = cfg.rotary_dim(r);
-            }
-            if fx.bool("alibi") {
-                cfg = cfg.alibi(true);
-            }
-            if let Some(rp) = fx.cfg.get("rel_pos") {
-                let get = |k: &str| rp[k].as_u64().expect(k) as usize;
-                let flag = |k: &str| rp[k].as_bool().expect(k);
-                cfg = cfg.rel_pos(match rp["kind"].as_str().expect("kind") {
-                    "t5" => RelPosBias::T5 {
-                        num_buckets: get("num_buckets"),
-                        max_distance: get("max_distance"),
-                    },
-                    "dynamic" => RelPosBias::Dynamic {
-                        dim: get("dim"),
-                        depth: get("depth"),
-                        log_distance: flag("log_distance"),
-                        norm: flag("norm"),
-                    },
-                    other => panic!("unknown rel_pos kind {other}"),
-                });
-            }
-            cfg = apply_xt_options(cfg, fx);
-            if let Some(dc) = fx.opt_usize("dim_context") {
-                let attn = Attention::new(cfg.dim_context(dc), vb)?;
-                let ctx = fx.get("context").expect("context");
-                return attn.forward_with_context(x, Some(ctx), fx.get("context_mask"));
-            }
-            Box::new(Attention::new(cfg, vb)?)
+    let context = fx.get("context");
+    match fx.cfg["module"].as_str().expect("module") {
+        "mha" if fx.opt_usize("dim_context").is_some() => {
+            let attn = Attention::new(bundle::attention_config(&fx.cfg)?, vb)?;
+            attn.forward_with_context(x, Some(context.expect("context")), fx.get("context_mask"))
         }
-        "memory_efficient" => Box::new(MemoryEfficientAttention::new(
-            dim,
-            heads,
-            dim_head,
-            causal,
-            fx.usize("q_bucket_size"),
-            fx.usize("k_bucket_size"),
-            vb,
-        )?),
-        "linear" => Box::new(LinearAttention::new(dim, heads, dim_head, causal, vb)?),
-        "performer" => {
-            let mut p = PerformerAttention::new(
-                dim,
-                heads,
-                dim_head,
-                Some(fx.usize("nb_features")),
-                causal,
-                vb,
-            )?;
-            // Reproduce performer-pytorch exactly (see `FastAttention::set_causal_key_stabilizer`).
-            p.fast_attention_mut()
-                .set_causal_key_stabilizer(Stabilizer::PerSequence);
-            Box::new(p)
+        "reformer" if fx.get("rotations").is_some() => {
+            let attn = LshSelfAttention::new(bundle::lsh_config(&fx.cfg)?, vb)?;
+            attn.forward_with_rotations(x, mask, fx.get("rotations"))
         }
-        "linformer" => Box::new(LinformerAttention::new(
-            dim,
-            fx.usize("seq_len"),
-            fx.usize("k"),
-            heads,
-            dim_head,
-            fx.bool("share_kv"),
-            vb,
-        )?),
-        "nystrom" => Box::new(NystromAttention::new(
-            dim,
-            heads,
-            dim_head,
-            fx.usize("num_landmarks"),
-            fx.usize("pinv_iterations"),
-            fx.bool("residual"),
-            fx.usize("residual_conv_kernel"),
-            vb,
-        )?),
-        "local_mha" => {
-            let cfg = LocalAttentionConfig::new(fx.usize("window_size"), causal)
-                .exact_windowsize(fx.bool("exact_windowsize"));
-            Box::new(LocalMHA::new(dim, heads, dim_head, cfg, true, vb)?)
-        }
-        "fastformer" => Box::new(Fastformer::new(
-            dim,
-            heads,
-            dim_head,
-            fx.bool("rotary"),
-            vb,
-        )?),
-        "memory_compressed" => Box::new(MemoryCompressedAttention::new(
-            dim,
-            heads,
-            causal,
-            fx.usize("compression_factor"),
-            vb,
-        )?),
-        "rela" => Box::new(ReLA::new(
-            dim,
-            heads,
-            dim_head,
-            causal,
-            fx.usize("num_memory_kv"),
-            fx.bool("relu_squared"),
-            vb,
-        )?),
-        "axial" => {
-            let dim_index = fx.cfg["dim_index"].as_i64().expect("dim_index") as isize;
-            let attn = AxialAttention::new(
-                dim,
-                fx.usize("num_dimensions"),
-                heads,
-                None,
-                dim_index,
-                fx.bool("sum_axial_out"),
-                vb,
-            )?;
-            return attn.forward(x);
-        }
-        "gau" => Box::new(Gau::new(
-            dim,
-            fx.usize("query_key_dim"),
-            2.0,
-            fx.bool("add_residual"),
-            causal,
-            fx.bool("laplace"),
-            flash_norm(fx),
-            vb,
-        )?),
-        "flash" => {
-            let mut cfg = FlashConfig::new(dim, fx.usize("group_size"), fx.usize("query_key_dim"));
-            cfg.causal = causal;
-            cfg.rotary_dim = fx.opt_usize("rotary_dim");
-            cfg.norm = flash_norm(fx);
-            cfg.shift_tokens = fx.bool("shift_tokens");
-            cfg.laplace_attn_fn = fx.bool("laplace");
-            cfg.reduce_group_non_causal_attn = fx.bool("reduce_group");
-            Box::new(Flash::new(cfg, vb)?)
-        }
-        "long_short" => Box::new(LongShortAttention::new(
-            dim,
-            heads,
-            dim_head,
-            causal,
-            fx.usize("window_size"),
-            fx.usize("segment_size"),
-            fx.usize("r"),
-            vb,
-        )?),
-        "h_transformer" => Box::new(HAttention1D::new(
-            dim,
-            heads,
-            dim_head,
-            fx.usize("block_size"),
-            fx.bool("rotary"),
-            vb,
-        )?),
-        "taylor" => {
-            let mut cfg = TaylorConfig::new(dim, heads, dim_head);
-            cfg.one_headed_kv = fx.bool("one_headed_kv");
-            cfg.rotary_emb = fx.bool("rotary_emb");
-            cfg.gate_value_heads = fx.bool("gate_value_heads");
-            cfg.prenorm = fx.bool("prenorm");
-            cfg.shift_tokens = fx.bool("shift_tokens");
-            cfg.remove_even_power_dups = fx.bool("remove_even_power_dups");
-            Box::new(TaylorSeriesLinearAttn::new(cfg, vb)?)
-        }
-        "sinkhorn" => {
-            let mut cfg =
-                SinkhornConfig::new(dim, heads, dim_head, fx.usize("bucket_size"), fx.usize("n"));
-            cfg.kv_bucket_size = fx.opt_usize("kv_bucket_size");
-            cfg.causal = causal;
-            cfg.n_sortcut = fx.usize("n_sortcut");
-            cfg.use_simple_sort_net = fx.bool("simple_sort_net");
-            cfg.n_local_attn_heads = fx.usize("n_local_attn_heads");
-            cfg.n_top_buckets = fx.usize("n_top_buckets");
-            Box::new(SinkhornSelfAttention::new(cfg, vb)?)
-        }
-        "routing" => {
-            let mut cfg =
-                RoutingConfig::new(dim, heads, dim_head, fx.usize("n"), fx.usize("window_size"));
-            cfg.causal = causal;
-            cfg.local_attn_heads = fx.usize("local_attn_heads");
-            cfg.local_attn_window_size = fx.opt_usize("local_attn_window_size");
-            cfg.local_attn_radius_blocks = fx.opt_usize("local_attn_radius_blocks").unwrap_or(1);
-            cfg.num_mem_kv = fx.opt_usize("num_mem_kv").unwrap_or(0);
-            cfg.shared_qk = fx.bool("shared_qk");
-            cfg.rotary = fx.bool("rotary");
-            Box::new(RoutingAttention::new(cfg, vb)?)
-        }
-        "reformer" => {
-            let mut cfg = LshConfig::new(dim, heads, dim_head);
-            cfg.bucket_size = fx.usize("bucket_size");
-            cfg.n_hashes = fx.usize("n_hashes");
-            cfg.causal = causal;
-            cfg.random_rotations_per_head = fx.bool("rotations_per_head");
-            cfg.attend_across_buckets = fx.bool("attend_across_buckets");
-            cfg.num_mem_kv = fx.usize("num_mem_kv");
-            cfg.one_value_head = fx.bool("one_value_head");
-            cfg.use_full_attn = fx.bool("use_full_attn");
-            cfg.rotary = fx.bool("rotary");
-            let attn = LshSelfAttention::new(cfg, vb)?;
-            return attn.forward_with_rotations(x, mask, fx.get("rotations"));
-        }
-        "nsa" => {
-            let mut cfg = NsaConfig::new(
-                dim,
-                dim_head,
-                heads,
-                fx.usize("sliding_window_size"),
-                fx.usize("compress_block_size"),
-                fx.usize("compress_block_sliding_stride"),
-                fx.usize("selection_block_size"),
-                fx.usize("num_selected_blocks"),
-            );
-            cfg.kv_heads = fx.opt_usize("kv_heads");
-            cfg.num_compressed_mem_kv = fx.opt_usize("num_compressed_mem_kv").unwrap_or(1);
-            cfg.causal = causal;
-            cfg.use_diff_topk = fx.bool("use_diff_topk");
-            cfg.query_heads_share_selected_kv = fx
-                .cfg
-                .get("share_selected_kv")
-                .and_then(Value::as_bool)
-                .unwrap_or(true);
-            Box::new(SparseAttention::new(cfg, vb)?)
-        }
-        "perceiver" => {
+        "perceiver" if context.is_some() || fx.bool("inverted") => {
             let attn = PerceiverAttention::new(
-                dim,
+                fx.usize("dim"),
                 fx.opt_usize("dim_context"),
-                heads,
-                dim_head,
+                fx.usize("heads"),
+                fx.usize("dim_head"),
                 fx.bool("queries_contribute_kv"),
                 fx.bool("prenorm"),
                 vb,
             )?;
             let inverted = fx.bool("inverted");
-            return match fx.get("context") {
+            match context {
                 Some(ctx) => {
                     attn.forward_with_context(x, Some(ctx), fx.get("context_mask"), inverted)
                 }
                 None => attn.forward_with_context(x, None, mask, inverted),
-            };
+            }
         }
         "perceiver_ar" => {
-            let attn =
-                CausalPrefixAttention::new(dim, heads, dim_head, Some(32.max(dim_head / 2)), vb)?;
-            let prefix = fx.get("context").expect("context");
-            return attn.forward(x, prefix, fx.get("context_mask"));
+            let dim_head = fx.usize("dim_head");
+            let attn = CausalPrefixAttention::new(
+                fx.usize("dim"),
+                fx.usize("heads"),
+                dim_head,
+                Some(32.max(dim_head / 2)),
+                vb,
+            )?;
+            attn.forward(x, context.expect("context"), fx.get("context_mask"))
         }
-        other => panic!("unknown module {other}"),
-    };
-    m.forward(x, mask)
+        "axial" => {
+            let dim_index = fx.cfg["dim_index"].as_i64().expect("dim_index") as isize;
+            let attn = AxialAttention::new(
+                fx.usize("dim"),
+                fx.usize("num_dimensions"),
+                fx.usize("heads"),
+                None,
+                dim_index,
+                fx.bool("sum_axial_out"),
+                vb,
+            )?;
+            attn.forward(x)
+        }
+        _ => bundle::build_self_attention(&fx.cfg, vb)?.forward(x, mask),
+    }
+}
+
+/// Multi-output modules that are also sequence layers: the bundle loader's layer must give the
+/// typed API's first output.
+fn assert_bundle_layer_matches(fx: &Fixture, expected: &Tensor) -> Result<()> {
+    let layer = bundle::build_self_attention(&fx.cfg, fx.var_builder())?;
+    let got = layer.forward(fx.get("x").expect("x"), fx.get("mask"))?;
+    let diff: f32 = (got - expected)?
+        .abs()?
+        .flatten_all()?
+        .max(0)?
+        .to_scalar()?;
+    assert!(
+        diff <= 1e-6,
+        "bundle layer differs from the typed API by {diff}"
+    );
+    Ok(())
 }
 
 fn check(name: &str) {
@@ -809,6 +568,7 @@ fn every_fixture_is_tested() {
             }
             Some(p.file_stem()?.to_str()?.to_string())
         })
+        .filter(|name| !name.starts_with("bridge_")) // tested by tests/bridge.rs
         .collect();
     on_disk.sort();
     let mut listed: Vec<String> = CASES.iter().map(|s| s.to_string()).collect();

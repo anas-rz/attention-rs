@@ -75,7 +75,9 @@ nav:
       - Vision and video: modules/vision.md
       - AlphaFold2: modules/alphafold.md
       - Building blocks: modules/building-blocks.md
+  - From PyTorch to Rust: bridge.md
   - Checkpoints: checkpoints.md
+  - Benchmarks: benchmarks.md
   - Differences from PyTorch: deviations.md
   - Testing: testing.md
   - Parity log: parity-log.md

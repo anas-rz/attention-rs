@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "attention-rs-bridge"
+version = "0.1.0"
+description = "Train lucidrains attention layers in PyTorch and export them for attention-rs (Rust/candle)."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["torch>=2.1", "safetensors>=0.4"]
+
+# Each module also needs its lucidrains package (imported lazily); parity/requirements.txt pins the
+# versions the parity tests run against.
+
+[tool.setuptools]
+packages = ["attention_rs_bridge"]

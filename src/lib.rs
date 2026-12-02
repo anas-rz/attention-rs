@@ -46,6 +46,8 @@ pub mod alphafold;
 pub mod axial;
 pub mod bidirectional;
 pub mod block_recurrent;
+#[cfg(feature = "bundle")]
+pub mod bundle;
 pub mod fastformer;
 pub mod flash;
 pub mod h_transformer;

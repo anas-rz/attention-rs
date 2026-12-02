@@ -11,3 +11,7 @@ __pycache__/
 site/
 docs/api/
 .venv-docs/
+
+# Benchmark bundles (regenerate with bench/bench.py) and example model weights
+bench/bundles/
+*.safetensors

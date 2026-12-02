@@ -3,9 +3,16 @@ name = "attention-rs"
 version = "0.1.0"
 edition = "2024"
 
+[features]
+default = ["bundle"]
+# Load layers trained in PyTorch from bundle files (`attention_rs::bundle`).
+bundle = ["dep:serde_json", "dep:safetensors"]
+
 [dependencies]
 candle-core = "0.11.1"
 candle-nn = "0.11.1"
+serde_json = { version = "1.0.154", optional = true }
+safetensors = { version = "0.8", optional = true }
 
 [dev-dependencies]
 safetensors = "0.8"

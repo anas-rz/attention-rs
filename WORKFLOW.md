@@ -41,6 +41,9 @@ parity/.venv/bin/python parity/generate.py
      ```
 
    - if it fails, go back to step 2
+   - for a sequence layer (`SelfAttention`): also map its config in `src/bundle.rs`, add it to
+     `SEQUENCE_MODULES` in `python/attention_rs_bridge/__init__.py`, and add a case to
+     `BRIDGE_CASES` in `parity/generate.py`
 
 7. **Update the docs:** in README.md, the Implemented table, any deviations, and the parity test
    log (the docs site includes these sections). Add the module to its page in `docs/modules/`.

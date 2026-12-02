@@ -1,8 +1,11 @@
 # Testing
 
-`cargo test` runs two suites:
+`cargo test` runs three suites:
 
 - **parity tests** against the PyTorch packages (`tests/parity.rs`);
+- **bridge tests** (`tests/bridge.rs`): layers built with `attention_rs_bridge.SelfAttention`, saved
+  with `save_bundle` and loaded with `Bundle::load`, one per supported module (see
+  [From PyTorch to Rust](bridge.md#what-is-checked));
 - **property tests** that need no reference (`tests/attention.rs`).
 
 ## Parity with PyTorch
