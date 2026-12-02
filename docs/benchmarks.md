@@ -91,3 +91,50 @@ machine.
 ## Results
 
 --8<-- "bench/RESULTS.md"
+
+## GPU
+
+The same benchmark, with both sides on an NVIDIA GPU: PyTorch with a CUDA build, Rust built with
+the crate's `cuda` feature (candle's CUDA backend). Each timed forward pass ends with a device
+synchronize on both sides, so the times cover the GPU work and not just the kernel launches.
+
+```sh
+python -m venv .venv-gpu
+.venv-gpu/bin/pip install torch==2.14.0 --index-url https://download.pytorch.org/whl/cu126
+.venv-gpu/bin/pip install -r parity/requirements.txt   # alphafold2-pytorch can be left out
+.venv-gpu/bin/python bench/bench.py --device cuda --char-lm char_lm.safetensors
+```
+
+Results go to `bench/results_gpu.json` and `bench/RESULTS_gpu.md`.
+
+!!! warning "Pre-Volta GPUs (compute capability below 7.0)"
+
+    candle 0.11.1's CUDA kernels don't compile for these GPUs: `reduce.cu` uses the half-precision
+    `atomicAdd`, and the MoE kernels use tensor cores, both of which need sm_70. The run below
+    (a Pascal GTX 1050) used a local copy of `candle-kernels` with the f16 sum kernel guarded by
+    `__CUDA_ARCH__ >= 700` and the two WMMA MoE files replaced by stubs. Neither is used by
+    attention-rs in f32. The copy was passed to cargo without changing `Cargo.toml`:
+    `--cargo-arg=--config --cargo-arg='patch.crates-io.candle-kernels.path="<copy>"'`.
+
+### Summary
+
+Measured on a laptop GTX 1050 (Pascal, 4 GB) with a busy browser on the host. On a GPU, small
+inputs are limited by how fast the CPU can launch kernels, so host load mostly affects the small-`n`
+rows, and it slows PyTorch (Python dispatch for every operation) more than Rust.
+
+- **Small inputs and the whole example model: Rust is faster.** At `n = 256`, most layers run
+  1.0–1.6× faster in Rust, and `mha` and the whole model (128 tokens) run about 4× faster. Here the
+  time is mostly per-operation overhead, and Rust's is lower than PyTorch's eager Python
+  dispatch.
+- **Large inputs: PyTorch is faster.** At `n = 4096`, Rust runs at 0.2–0.6× for most layers. The
+  GPU work dominates, and PyTorch's kernels are faster: fused attention
+  (`scaled_dot_product_attention`) and fused element-wise operations, against candle's one-kernel-per-operation
+  execution.
+- **Causal layers fall furthest behind.** Causal `mha` (0.22×), memory-efficient attention (0.12×)
+  and causal linear attention (0.04×) are the slowest. One cause, found in the code:
+  `utils::causal_mask` builds the `n × n` mask in host memory on every call and copies it to the
+  GPU (16 MB at `n = 4096`). Causal linear attention also runs its prefix sums as many small
+  kernels.
+- **NSA at `n = 4096`** ran out of the GPU's 4 GB on both sides.
+
+--8<-- "bench/RESULTS_gpu.md"

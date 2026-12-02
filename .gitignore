@@ -11,6 +11,7 @@ __pycache__/
 site/
 docs/api/
 .venv-docs/
+.venv-gpu/
 
 # Benchmark bundles (regenerate with bench/bench.py) and example model weights
 bench/bundles/

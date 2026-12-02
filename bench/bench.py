@@ -1,4 +1,4 @@
-"""Benchmark attention layers: PyTorch (lucidrains) vs. Rust (attention-rs on candle), CPU, f32.
+"""Benchmark attention layers: PyTorch (lucidrains) vs. Rust (attention-rs on candle), f32, CPU or GPU.
 
 For each case and sequence length, the layer is built once in PyTorch with
 `attention_rs_bridge.SelfAttention`. It is saved as a bundle, together with an input and its PyTorch
@@ -12,6 +12,11 @@ same input, with the same number of threads (`torch.set_num_threads` / `RAYON_NU
     parity/.venv/bin/python bench/bench.py --char-lm char_lm.safetensors   # also the example model
 
 Writes bench/results.json and bench/RESULTS.md (included in docs/benchmarks.md).
+
+GPU (`--device cuda`): needs a CUDA build of PyTorch and builds the Rust side with `--features cuda`.
+Both sides synchronize the device after every timed forward pass. Thread counts don't apply. Writes
+bench/results_gpu.json and bench/RESULTS_gpu.md instead. Extra cargo arguments can be passed with
+`--cargo-arg` (e.g. a `--config` patch).
 """
 
 import argparse
@@ -66,25 +71,38 @@ def config_for(cfg, n):
     return cfg
 
 
+def sync():
+    if DEVICE == "cuda":
+        torch.cuda.synchronize()
+
+
 def time_torch(layer, x, min_secs, max_iters):
     with torch.inference_mode():
         for _ in range(2):
             layer(x)
+        sync()
         times, start = [], time.perf_counter()
         while len(times) < max_iters and (len(times) < 5 or time.perf_counter() - start < min_secs):
             t = time.perf_counter()
             layer(x)
+            sync()
             times.append((time.perf_counter() - t) * 1e3)
     return statistics.median(times), len(times)
 
 
+DEVICE = "cpu"
+CARGO_ARGS = []
+
+
 def rust_binary(name):
-    subprocess.run(["cargo", "build", "--release", "--quiet", "--example", name], cwd=ROOT, check=True)
+    features = ["--features", "cuda"] if DEVICE == "cuda" else []
+    subprocess.run(["cargo", "build", "--release", "--quiet", "--example", name, *features, *CARGO_ARGS],
+                   cwd=ROOT, check=True)
     return ROOT / "target" / "release" / "examples" / name
 
 
 def time_rust(binary, args, threads):
-    env = dict(os.environ, RAYON_NUM_THREADS=str(threads))
+    env = dict(os.environ, RAYON_NUM_THREADS=str(threads), ATTN_DEVICE=DEVICE)
     out = subprocess.run([str(binary), *map(str, args)], env=env, capture_output=True, text=True)
     if out.returncode != 0:
         raise RuntimeError(out.stderr.strip())
@@ -106,18 +124,36 @@ def bench_layers(args, binary, results):
                 ref = layer(x)
             path = BUNDLES / f"{name}_n{n}.safetensors"
             bridge.save_bundle(path, layer, cfg, tensors={"x": x, "output": ref})
+            if DEVICE == "cuda":
+                layer, x = layer.to("cuda"), x.to("cuda")
             for threads in args.threads:
                 torch.set_num_threads(threads)
-                torch_ms, torch_iters = time_torch(layer, x, args.min_secs, args.max_iters)
-                rust = time_rust(binary, [path, args.min_secs, args.max_iters], threads)
-                row = dict(case=name, module=cfg["module"], n=n, threads=threads, torch_ms=torch_ms,
-                           torch_iters=torch_iters, rust_ms=rust["median_ms"], rust_iters=rust["iters"],
-                           max_diff=rust["max_diff"], matches=rust["matches"])
+                row = dict(case=name, module=cfg["module"], n=n, threads=threads, torch_ms=None, torch_iters=None,
+                           rust_ms=None, rust_iters=None, max_diff=None, matches=None, error=None)
+                try:
+                    row["torch_ms"], row["torch_iters"] = time_torch(layer, x, args.min_secs, args.max_iters)
+                except Exception as e:  # e.g. out of GPU memory: record it and go on
+                    row["error"] = f"torch: {type(e).__name__}: {str(e).splitlines()[0][:120]}"
+                if DEVICE == "cuda":
+                    torch.cuda.empty_cache()  # leave the GPU memory to the Rust process
+                try:
+                    rust = time_rust(binary, [path, args.min_secs, args.max_iters], threads)
+                    row.update(rust_ms=rust["median_ms"], rust_iters=rust["iters"], max_diff=rust["max_diff"],
+                               matches=rust["matches"])
+                except Exception as e:
+                    row["error"] = (row["error"] + "; " if row["error"] else "") + f"rust: {str(e).splitlines()[-1][:160]}"
                 results.append(row)
-                ratio = torch_ms / rust["median_ms"]
-                check = {True: "match", False: "MISMATCH", None: "not compared"}[rust["matches"]]
-                print(f"{name:18s} n={n:5d} threads={threads}  torch {torch_ms:9.2f} ms  rust {rust['median_ms']:9.2f} ms"
+                where = "gpu" if DEVICE == "cuda" else f"threads={threads}"
+                if row["error"]:
+                    print(f"{name:18s} n={n:5d} {where}  ERROR {row['error']}", flush=True)
+                    continue
+                ratio = row["torch_ms"] / row["rust_ms"]
+                check = {True: "match", False: "MISMATCH", None: "not compared"}[row["matches"]]
+                print(f"{name:18s} n={n:5d} {where}  torch {row['torch_ms']:9.2f} ms  rust {row['rust_ms']:9.2f} ms"
                       f"  rust speed-up {ratio:5.2f}x  ({check})", flush=True)
+            if DEVICE == "cuda":
+                del layer, x
+                torch.cuda.empty_cache()
 
 
 def bench_char_lm(args, results):
@@ -130,6 +166,8 @@ def bench_char_lm(args, results):
     model.load_state_dict(state)
     model.eval()
     ids = torch.randint(len(cfg["vocab"]), (1, cfg["max_len"]), generator=torch.Generator().manual_seed(0))
+    if DEVICE == "cuda":
+        model, ids = model.to("cuda"), ids.to("cuda")
     binary = rust_binary("char_lm")
     for threads in args.threads:
         torch.set_num_threads(threads)
@@ -137,8 +175,8 @@ def bench_char_lm(args, results):
         rust = time_rust(binary, ["bench", args.char_lm, args.min_secs, args.max_iters], threads)
         results.append(dict(case="char_lm (whole model)", module=cfg["attention"]["module"], n=cfg["max_len"],
                             threads=threads, torch_ms=torch_ms, torch_iters=torch_iters, rust_ms=rust["median_ms"],
-                            rust_iters=rust["iters"], max_diff=None, matches=None))
-        print(f"char_lm            n={cfg['max_len']:5d} threads={threads}  torch {torch_ms:9.2f} ms  "
+                            rust_iters=rust["iters"], max_diff=None, matches=None, error=None))
+        print(f"char_lm            n={cfg['max_len']:5d} {'gpu' if DEVICE == 'cuda' else f'threads={threads}'}  torch {torch_ms:9.2f} ms  "
               f"rust {rust['median_ms']:9.2f} ms  rust speed-up {torch_ms / rust['median_ms']:5.2f}x", flush=True)
 
 
@@ -149,26 +187,35 @@ def machine():
     except (OSError, StopIteration):
         pass
     rustc = subprocess.run(["rustc", "--version"], capture_output=True, text=True).stdout.strip()
-    return dict(cpu=cpu, logical_cpus=os.cpu_count(), torch=torch.__version__, rustc=rustc,
+    gpu = torch.cuda.get_device_name(0) if DEVICE == "cuda" else None
+    return dict(cpu=cpu, logical_cpus=os.cpu_count(), device=DEVICE, gpu=gpu, torch=torch.__version__, rustc=rustc,
                 date=time.strftime("%Y-%m-%d"), dim=DIM, heads=HEADS, dim_head=DIM_HEAD, batch=BATCH)
 
 
 def write_report(results, info):
-    (Path(__file__).parent / "results.json").write_text(json.dumps(dict(machine=info, results=results), indent=1))
+    gpu = info["device"] == "cuda"
+    suffix = "_gpu" if gpu else ""
+    (Path(__file__).parent / f"results{suffix}.json").write_text(json.dumps(dict(machine=info, results=results), indent=1))
+    where = (f"GPU: {info['gpu']} (CUDA), host {info['cpu']}" if gpu
+             else f"{info['cpu']} ({info['logical_cpus']} logical CPUs)")
     lines = [
-        f"Measured {info['date']} on {info['cpu']} ({info['logical_cpus']} logical CPUs), "
-        f"torch {info['torch']}, {info['rustc']}. CPU, f32, batch {info['batch']}, "
+        f"Measured {info['date']} on {where}, torch {info['torch']}, {info['rustc']}. "
+        f"{'GPU' if gpu else 'CPU'}, f32, batch {info['batch']}, "
         f"`dim = {info['dim']}`, {info['heads']} heads × {info['dim_head']} (FLASH: one head). "
         "Times are medians of a forward pass. A **speed-up** above 1 means Rust is faster.",
         "",
-        "| Case | Module | n | Threads | PyTorch (ms) | Rust (ms) | Speed-up | Same output |",
-        "|---|---|---:|---:|---:|---:|---:|---|",
+        "| Case | Module | n | " + ("" if gpu else "Threads | ") + "PyTorch (ms) | Rust (ms) | Speed-up | Same output |",
+        "|---|---|---:|" + ("" if gpu else "---:|") + "---:|---:|---:|---|",
     ]
+    fmt = lambda v: "—" if v is None else f"{v:.2f}"
     for r in results:
         same = {True: "✅", False: "❌", None: "—"}[r["matches"]]
-        lines.append(f"| `{r['case']}` | `{r['module']}` | {r['n']} | {r['threads']} | {r['torch_ms']:.2f} | "
-                     f"{r['rust_ms']:.2f} | {r['torch_ms'] / r['rust_ms']:.2f}× | {same} |")
-    (Path(__file__).parent / "RESULTS.md").write_text("\n".join(lines) + "\n")
+        speed = f"{r['torch_ms'] / r['rust_ms']:.2f}×" if r["torch_ms"] and r["rust_ms"] else "—"
+        if r.get("error"):
+            same = "error: " + r["error"].replace("|", "/")
+        lines.append(f"| `{r['case']}` | `{r['module']}` | {r['n']} | " + ("" if gpu else f"{r['threads']} | ")
+                     + f"{fmt(r['torch_ms'])} | {fmt(r['rust_ms'])} | {speed} | {same} |")
+    (Path(__file__).parent / f"RESULTS{suffix}.md").write_text("\n".join(lines) + "\n")
 
 
 def main():
@@ -181,9 +228,17 @@ def main():
     p.add_argument("--quick", action="store_true", help="lengths 256 and 1024 only")
     p.add_argument("--char-lm", help="also time the example model from this bundle")
     p.add_argument("--no-report", action="store_true", help="don't overwrite results.json / RESULTS.md")
+    p.add_argument("--device", choices=["cpu", "cuda"], default="cpu")
+    p.add_argument("--cargo-arg", action="append", default=[], help="extra argument for cargo build (repeatable)")
     args = p.parse_args()
     if args.quick:
         args.lengths = [256, 1024]
+    global DEVICE, CARGO_ARGS
+    DEVICE, CARGO_ARGS = args.device, args.cargo_arg
+    if DEVICE == "cuda":
+        if not torch.cuda.is_available():
+            sys.exit("--device cuda needs a CUDA build of PyTorch")
+        args.threads = args.threads[:1]  # thread counts don't apply; one run per case
 
     results = []
     if args.cases:
@@ -192,7 +247,8 @@ def main():
         bench_char_lm(args, results)
     if not args.no_report:
         write_report(results, machine())
-        print("wrote bench/results.json and bench/RESULTS.md")
+        suffix = "_gpu" if DEVICE == "cuda" else ""
+        print(f"wrote bench/results{suffix}.json and bench/RESULTS{suffix}.md")
 
 
 if __name__ == "__main__":

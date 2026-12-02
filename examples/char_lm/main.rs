@@ -88,7 +88,7 @@ impl CharLm {
             head: linear(dim, vocab.len(), vb.pp("head"))?,
             vocab,
             max_len,
-            device: Device::Cpu,
+            device: vb.device().clone(),
         })
     }
 
@@ -271,7 +271,12 @@ fn main() -> Result<()> {
         eprintln!("{usage}");
         std::process::exit(2);
     };
-    let bundle = Bundle::load(path, &Device::Cpu)?;
+    // `ATTN_DEVICE=cuda` runs on the first CUDA GPU (build with `--features cuda`).
+    let device = match std::env::var("ATTN_DEVICE").as_deref() {
+        Ok("cuda") => Device::new_cuda(0)?,
+        _ => Device::Cpu,
+    };
+    let bundle = Bundle::load(path, &device)?;
     let model = CharLm::load(&bundle)?;
     println!(
         "loaded {path}: {} blocks of {} attention",
@@ -307,6 +312,7 @@ fn main() -> Result<()> {
             for _ in 0..2 {
                 model.forward(&input)?;
             }
+            model.device.synchronize()?;
             let mut times = Vec::new();
             let start = Instant::now();
             while times.len() < max_iters
@@ -314,6 +320,7 @@ fn main() -> Result<()> {
             {
                 let t = Instant::now();
                 model.forward(&input)?;
+                model.device.synchronize()?;
                 times.push(t.elapsed().as_secs_f64() * 1e3);
             }
             times.sort_by(f64::total_cmp);

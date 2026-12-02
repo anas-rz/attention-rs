@@ -4,8 +4,12 @@
 //! layer is built with `Bundle::self_attention`, its output is checked against PyTorch's, then the
 //! forward pass is timed. Prints one JSON line. Threads: `RAYON_NUM_THREADS`.
 //!
+//! `ATTN_DEVICE=cuda` runs on the first CUDA GPU (build with `--features cuda`); each timed forward
+//! pass then ends with a device synchronize, so the time covers the GPU work, not just the launch.
+//!
 //! ```sh
 //! RAYON_NUM_THREADS=4 cargo run --release --example bench_layer -- bench/bundles/mha_n1024.safetensors
+//! ATTN_DEVICE=cuda cargo run --release --features cuda --example bench_layer -- bench/bundles/mha_n1024.safetensors
 //! ```
 
 use std::time::Instant;
@@ -27,7 +31,11 @@ fn main() -> Result<()> {
     let min_secs: f64 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(1.0);
     let max_iters: usize = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(50);
 
-    let bundle = Bundle::load(path, &Device::Cpu)?;
+    let device = match std::env::var("ATTN_DEVICE").as_deref() {
+        Ok("cuda") => Device::new_cuda(0)?,
+        _ => Device::Cpu,
+    };
+    let bundle = Bundle::load(path, &device)?;
     let layer = bundle.self_attention()?;
     let x = bundle.tensor("x").expect("x");
     let mask = bundle.tensor("mask");
@@ -47,11 +55,13 @@ fn main() -> Result<()> {
     for _ in 0..2 {
         layer.forward(x, mask)?;
     }
+    device.synchronize()?;
     let mut times = Vec::new();
     let start = Instant::now();
     while times.len() < max_iters && (times.len() < 5 || start.elapsed().as_secs_f64() < min_secs) {
         let t = Instant::now();
         let y = layer.forward(x, mask)?;
+        device.synchronize()?;
         drop(y);
         times.push(t.elapsed().as_secs_f64() * 1e3);
     }
@@ -63,6 +73,7 @@ fn main() -> Result<()> {
             "median_ms": median,
             "iters": times.len(),
             "threads": candle_core::utils::get_num_threads(),
+            "device": if device.is_cuda() { "cuda" } else { "cpu" },
             "max_diff": max_diff,
             "tol": tol,
             "matches": max_diff.zip(tol).map(|(d, t)| d <= t),
